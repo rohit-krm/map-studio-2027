@@ -5,12 +5,14 @@
     start: { lat: 25.74944, lng: 82.68494, name: 'जौनपुर शाही पुल' },
     end: { lat: 25.96654, lng: 82.65333, name: 'गुजर ताल, जौनपुर' },
     pickTarget: 'start',
-    viewMode: 'satellite', // 'satellite' | 'street'
+    orientation: 'vertical', // 'vertical' (9:16) | 'horizontal' (16:9)
     zoom: 14.5,
     tilt: 45,
-    durationSec: 22,
+    durationSec: 30,
+    expStartSec: 0,
+    expLengthSec: 10,
     routeTable: null,
-    svPhotos: []
+    currentLatLng: { lat: 25.74944, lng: 82.68494 }
   };
 
   let map = null;
@@ -18,13 +20,15 @@
   let endMarker = null;
   let rafId = null;
   let playing = false;
-  let progress = 0;
+  let exporting = false;
+  let progress = 0; // 0..1
   let lastTs = null;
   let smoothAngle = 0;
   let smoothBearing = 0;
 
   const canvas = $('car-canvas');
   const ctx = canvas.getContext('2d');
+  const frame = $('video-frame');
 
   function toast(msg, ms = 2800) {
     const t = $('toast');
@@ -61,9 +65,7 @@
       cumKm.push(cumKm[i - 1] + haversineKm(coords[i - 1][1], coords[i - 1][0], coords[i][1], coords[i][0]));
     }
     const bearings = coords.map((_, i) =>
-      i < coords.length - 1
-        ? bearingDeg(coords[i][0], coords[i][1], coords[i + 1][0], coords[i + 1][1])
-        : 0
+      i < coords.length - 1 ? bearingDeg(coords[i][0], coords[i][1], coords[i + 1][0], coords[i + 1][1]) : 0
     );
     bearings[coords.length - 1] = bearings[coords.length - 2] || 0;
     return { coords, cumKm, bearings, totalKm: Math.max(0.05, cumKm[cumKm.length - 1]) };
@@ -109,14 +111,21 @@
     try {
       const r = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(text)}`);
       const d = await r.json();
-      if (Array.isArray(d) && d.length) {
-        return { lat: parseFloat(d[0].lat), lng: parseFloat(d[0].lon) };
-      }
+      if (Array.isArray(d) && d.length) return { lat: parseFloat(d[0].lat), lng: parseFloat(d[0].lon) };
     } catch {}
     return null;
   }
 
-  function resizeCanvas() {
+  function updateExportButtonLabel() {
+    const s = Math.max(0, Math.min(state.durationSec - 1, Number($('exp-start').value) || 0));
+    const len = Math.max(2, Math.min(state.durationSec - s, Number($('exp-length').value) || 10));
+    state.expStartSec = s;
+    state.expLengthSec = len;
+    $('btn-export').textContent = `⬇ Export MP4 (${s}s → ${s + len}s)`;
+  }
+
+  function resizeOverlay() {
+    if (exporting) return;
     const rect = $('map').getBoundingClientRect();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.max(1, Math.floor(rect.width * dpr));
@@ -152,11 +161,9 @@
     map.addControl(new maplibregl.NavigationControl(), 'top-right');
 
     startMarker = new maplibregl.Marker({ color: '#22c55e', draggable: true })
-      .setLngLat([state.start.lng, state.start.lat])
-      .addTo(map);
+      .setLngLat([state.start.lng, state.start.lat]).addTo(map);
     endMarker = new maplibregl.Marker({ color: '#ef4444', draggable: true })
-      .setLngLat([state.end.lng, state.end.lat])
-      .addTo(map);
+      .setLngLat([state.end.lng, state.end.lat]).addTo(map);
 
     startMarker.on('dragend', () => {
       const p = startMarker.getLngLat();
@@ -170,6 +177,7 @@
     });
 
     map.on('click', (e) => {
+      if (playing || exporting) return;
       if (state.pickTarget === 'start') {
         state.start.lat = e.lngLat.lat; state.start.lng = e.lngLat.lng;
         startMarker.setLngLat([e.lngLat.lng, e.lngLat.lat]);
@@ -181,8 +189,8 @@
       }
     });
 
-    map.on('load', resizeCanvas);
-    window.addEventListener('resize', () => { map.resize(); resizeCanvas(); });
+    map.on('load', resizeOverlay);
+    window.addEventListener('resize', () => { if (!exporting) { map.resize(); resizeOverlay(); } });
   }
 
   function addRouteLayers() {
@@ -220,135 +228,90 @@
     });
   }
 
-  async function scanStreetView(table) {
-    state.svPhotos = [];
-    $('sv-status').textContent = 'Street View (KartaView) चेक हो रहा है...';
-    const count = 8;
-    const found = [];
-    for (let i = 0; i <= count; i++) {
-      const km = (table.totalKm * i) / count;
-      const p = sampleAt(table, km);
-      try {
-        let photos = [];
-        const proxyRes = await fetch(`/api/streetview?lat=${p.lat.toFixed(6)}&lng=${p.lng.toFixed(6)}&radius=80`);
-        if (proxyRes.ok && proxyRes.headers.get('content-type')?.includes('application/json')) {
-          const d = await proxyRes.json();
-          photos = (d.photos || []).map((ph) => ({ ...ph, showUrl: `/api/streetview?img=${encodeURIComponent(ph.url)}` }));
-        } else {
-          const direct = await fetch(`https://api.openstreetcam.org/2.0/photo/?lat=${p.lat.toFixed(6)}&lng=${p.lng.toFixed(6)}&radius=80&ipp=5`);
-          if (direct.ok) {
-            const j = await direct.json();
-            const list = j?.result?.data || j?.osv?.list || [];
-            photos = (Array.isArray(list) ? list : []).map((ph) => {
-              const u = ph.fileurlProc || ph.fileurlLTh || ph.fileurlTh || '';
-              return { id: String(ph.id || ''), lat: Number(ph.lat), lng: Number(ph.lng), shotDate: ph.shot_date || '', showUrl: u };
-            }).filter((ph) => ph.showUrl.startsWith('http'));
-          }
-        }
-        if (photos.length) {
-          found.push({ km, ...photos[0] });
-        }
-      } catch {}
-    }
-    state.svPhotos = found;
-    if (found.length > 0) {
-      $('sv-status').textContent = `✓ ${found.length} जगह पर Street View फोटो मिलीं!`;
-    } else {
-      $('sv-status').textContent = 'इस रास्ते पर KartaView Street View उपलब्ध नहीं है।';
-    }
-    updateStreetCard(progress * table.totalKm);
-  }
+  function drawOverlayOn(c, w, h, carX, carY, ang, curKm, totalKm, includeAttribution) {
+    c.clearRect(0, 0, w, h);
 
-  function updateStreetCard(curKm) {
-    const card = $('sv-card');
-    if (state.viewMode !== 'street') {
-      card.classList.add('hidden');
-      return;
-    }
-    card.classList.remove('hidden');
-    if (!state.svPhotos.length) {
-      $('sv-img').classList.add('hidden');
-      $('sv-caption').classList.add('hidden');
-      $('sv-empty').classList.remove('hidden');
-      return;
-    }
-    $('sv-empty').classList.add('hidden');
-    $('sv-img').classList.remove('hidden');
-    $('sv-caption').classList.remove('hidden');
-
-    let best = state.svPhotos[0];
-    let bestD = Infinity;
-    for (const ph of state.svPhotos) {
-      const d = Math.abs(ph.km - curKm);
-      if (d < bestD) { bestD = d; best = ph; }
-    }
-    if ($('sv-img').src !== best.showUrl) {
-      $('sv-img').src = best.showUrl;
-    }
-    $('sv-caption').textContent = `${best.km.toFixed(1)} km • ${best.shotDate || 'KartaView'}`;
-  }
-
-  function drawCar(x, y, ang) {
-    const w = canvas.clientWidth, h = canvas.clientHeight;
-    ctx.clearRect(0, 0, w, h);
-
-    // Start & End simple crisp labels
+    // Start & End labels
     const sPt = map.project([state.start.lng, state.start.lat]);
     const ePt = map.project([state.end.lng, state.end.lat]);
-    drawTag(sPt.x, sPt.y - 18, state.start.name, '#22c55e');
-    drawTag(ePt.x, ePt.y - 18, state.end.name, '#ef4444');
+    drawTag(c, w, h, sPt.x, sPt.y - 18, state.start.name, '#22c55e');
+    drawTag(c, w, h, ePt.x, ePt.y - 18, state.end.name, '#ef4444');
 
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(ang);
-    // Shadow
-    ctx.fillStyle = 'rgba(0,0,0,0.45)';
-    ctx.beginPath(); ctx.roundRect(-12, -23, 24, 46, 7); ctx.fill();
-    // White SUV body
-    ctx.fillStyle = '#ffffff';
-    ctx.strokeStyle = '#334155';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath(); ctx.roundRect(-10.5, -22, 21, 44, 6); ctx.fill(); ctx.stroke();
-    // Windshield
-    ctx.fillStyle = '#0f172a';
-    ctx.beginPath(); ctx.roundRect(-7.5, -10, 15, 22, 3); ctx.fill();
-    // Roof
-    ctx.fillStyle = '#f1f5f9';
-    ctx.beginPath(); ctx.roundRect(-6.5, -3, 13, 11, 2); ctx.fill();
-    // Headlights
-    ctx.fillStyle = '#fef08a';
-    ctx.fillRect(-8, -21.5, 4.5, 2.2);
-    ctx.fillRect(3.5, -21.5, 4.5, 2.2);
-    ctx.restore();
+    // Car
+    c.save();
+    c.translate(carX, carY);
+    c.rotate(ang);
+    c.fillStyle = 'rgba(0,0,0,0.45)';
+    c.beginPath(); c.roundRect(-12, -23, 24, 46, 7); c.fill();
+    c.fillStyle = '#ffffff';
+    c.strokeStyle = '#334155';
+    c.lineWidth = 1.4;
+    c.beginPath(); c.roundRect(-10.5, -22, 21, 44, 6); c.fill(); c.stroke();
+    c.fillStyle = '#0f172a';
+    c.beginPath(); c.roundRect(-7.5, -10, 15, 22, 3); c.fill();
+    c.fillStyle = '#f1f5f9';
+    c.beginPath(); c.roundRect(-6.5, -3, 13, 11, 2); c.fill();
+    c.fillStyle = '#fef08a';
+    c.fillRect(-8, -21.5, 4.5, 2.2);
+    c.fillRect(3.5, -21.5, 4.5, 2.2);
+    c.restore();
+
+    // Clean top-right distance pill
+    c.save();
+    const distTxt = `${curKm.toFixed(1)} / ${totalKm.toFixed(1)} km`;
+    c.font = '800 12px Inter, sans-serif';
+    const dw = c.measureText(distTxt).width + 20;
+    c.fillStyle = 'rgba(8,13,22,0.78)';
+    c.strokeStyle = 'rgba(255,255,255,0.18)';
+    c.lineWidth = 1;
+    c.beginPath(); c.roundRect(w - dw - 12, 12, dw, 28, 8); c.fill(); c.stroke();
+    c.fillStyle = '#4ade80';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText(distTxt, w - dw / 2 - 12, 26);
+    c.restore();
+
+    if (includeAttribution) {
+      c.save();
+      const attr = 'Imagery © Esri, Maxar, Earthstar Geographics';
+      c.font = '600 9.5px Inter, sans-serif';
+      const aw = c.measureText(attr).width + 12;
+      c.fillStyle = 'rgba(8,13,22,0.68)';
+      c.beginPath(); c.roundRect(w - aw - 8, h - 22, aw, 16, 4); c.fill();
+      c.fillStyle = 'rgba(248,250,252,0.88)';
+      c.textAlign = 'right';
+      c.textBaseline = 'middle';
+      c.fillText(attr, w - 14, h - 14);
+      c.restore();
+    }
   }
 
-  function drawTag(x, y, text, color) {
-    if (!text) return;
-    const w = canvas.clientWidth, h = canvas.clientHeight;
-    if (x < -40 || x > w + 40 || y < -20 || y > h + 20) return;
-    ctx.save();
-    ctx.font = '700 12px "Noto Sans Devanagari", "Inter", sans-serif';
-    const bw = ctx.measureText(text).width + 16;
+  function drawTag(c, w, h, x, y, text, color) {
+    if (!text || x < -40 || x > w + 40 || y < -20 || y > h + 20) return;
+    c.save();
+    c.font = '700 12px "Noto Sans Devanagari", "Inter", sans-serif';
+    const bw = c.measureText(text).width + 16;
     const bx = Math.max(8, Math.min(w - bw - 8, x - bw / 2));
     const by = Math.max(8, Math.min(h - 32, y - 12));
-    ctx.fillStyle = 'rgba(9,13,22,0.88)';
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.roundRect(bx, by, bw, 24, 7); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#fff';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, bx + bw / 2, by + 12.5);
-    ctx.restore();
+    c.fillStyle = 'rgba(9,13,22,0.88)';
+    c.strokeStyle = color;
+    c.lineWidth = 1.5;
+    c.beginPath(); c.roundRect(bx, by, bw, 24, 7); c.fill(); c.stroke();
+    c.fillStyle = '#fff';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText(text, bx + bw / 2, by + 12.5);
+    c.restore();
   }
 
-  function renderAt(p) {
+  function renderAt(p, instant = false) {
     const tbl = state.routeTable;
     if (!tbl) return;
     const km = p * tbl.totalKm;
     const s = sampleAt(tbl, km);
     const ahead = sampleAt(tbl, Math.min(tbl.totalKm, km + 0.04));
-    smoothBearing = lerpAngle(smoothBearing, s.bearing, 0.12);
+    state.currentLatLng = { lat: s.lat, lng: s.lng };
+    smoothBearing = instant ? s.bearing : lerpAngle(smoothBearing, s.bearing, 0.14);
 
     map.jumpTo({
       center: [s.lng, s.lat],
@@ -368,19 +331,25 @@
     const pt1 = map.project([s.lng, s.lat]);
     const pt2 = map.project([ahead.lng, ahead.lat]);
     const rawAng = Math.hypot(pt2.x - pt1.x, pt2.y - pt1.y) > 0.001 ? Math.atan2(pt2.y - pt1.y, pt2.x - pt1.x) + Math.PI / 2 : 0;
-    let diff = rawAng - smoothAngle;
-    while (diff > Math.PI) diff -= Math.PI * 2;
-    while (diff < -Math.PI) diff += Math.PI * 2;
-    smoothAngle += diff * 0.35;
+    if (instant) {
+      smoothAngle = rawAng;
+    } else {
+      let diff = rawAng - smoothAngle;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      smoothAngle += diff * 0.35;
+    }
 
-    drawCar(pt1.x, pt1.y, smoothAngle);
-    updateStreetCard(km);
+    const cw = $('map').clientWidth;
+    const ch = $('map').clientHeight;
+    drawOverlayOn(ctx, cw, ch, pt1.x, pt1.y, smoothAngle, km, tbl.totalKm, exporting);
+
     $('scrubber').value = Math.round(p * 1000);
-    $('prog-text').textContent = `${Math.round(p * 100)}%`;
+    $('prog-text').textContent = `${(p * state.durationSec).toFixed(1)}s / ${state.durationSec.toFixed(1)}s`;
   }
 
   function loop(ts) {
-    if (!playing) return;
+    if (!playing || exporting) return;
     if (!lastTs) lastTs = ts;
     const dt = Math.min(0.05, (ts - lastTs) / 1000);
     lastTs = ts;
@@ -410,8 +379,7 @@
       const res = await fetch(url);
       const data = await res.json();
       if (!data.routes?.length) throw new Error('No route');
-      const coords = data.routes[0].geometry.coordinates;
-      state.routeTable = buildTable(coords);
+      state.routeTable = buildTable(data.routes[0].geometry.coordinates);
       $('dist-text').textContent = `दूरी: ${state.routeTable.totalKm.toFixed(1)} km`;
       addRouteLayers();
       progress = 0;
@@ -421,10 +389,11 @@
       $('btn-play').disabled = false;
       $('btn-replay').disabled = false;
       $('scrubber').disabled = false;
+      $('btn-export').disabled = false;
       $('btn-play').textContent = '❚❚ Pause';
       cancelAnimationFrame(rafId);
       rafId = requestAnimationFrame(loop);
-      scanStreetView(state.routeTable);
+      toast('✓ Route तैयार है — नीचे से अपना Export हिस्सा (जैसे 10s) चुन सकते हैं');
     } catch {
       toast('रास्ता नहीं मिला — Start/End लोकेशन चेक करें।');
     } finally {
@@ -433,7 +402,159 @@
     }
   }
 
-  // Wire controls
+  function waitTiles(maxMs = 150) {
+    map.triggerRepaint();
+    if (map.loaded() && map.areTilesLoaded()) return new Promise((r) => requestAnimationFrame(r));
+    return new Promise((resolve) => {
+      let done = false;
+      const fin = () => { if (!done) { done = true; resolve(); } };
+      const onRender = () => { if (map.areTilesLoaded()) { map.off('render', onRender); fin(); } };
+      map.on('render', onRender);
+      setTimeout(() => { map.off('render', onRender); fin(); }, maxMs);
+    });
+  }
+
+  async function exportPartialMp4() {
+    if (!state.routeTable || exporting) return;
+    updateExportButtonLabel();
+    const startSec = state.expStartSec;
+    const lenSec = state.expLengthSec;
+    const fps = 30;
+    const totalFrames = Math.ceil(lenSec * fps);
+
+    const isHoriz = state.orientation === 'horizontal';
+    const dpr = 2;
+    const outW = isHoriz ? 1280 : 720;
+    const outH = isHoriz ? 720 : 1280;
+    const cssW = outW / dpr;
+    const cssH = outH / dpr;
+
+    exporting = true;
+    playing = false;
+    cancelAnimationFrame(rafId);
+    $('btn-export').disabled = true;
+    $('rec-badge').classList.remove('hidden');
+    $('rec-text').textContent = `Exporting 0%`;
+    $('exp-status').textContent = `${startSec}s से ${startSec + lenSec}s तक एक्सपोर्ट हो रहा है...`;
+
+    const origFrameStyle = frame.getAttribute('style') || '';
+    frame.style.width = `${cssW}px`;
+    frame.style.height = `${cssH}px`;
+    frame.style.maxWidth = 'none';
+    frame.style.maxHeight = 'none';
+    map.setPixelRatio(dpr);
+    map.resize();
+    canvas.width = outW;
+    canvas.height = outH;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const comp = document.createElement('canvas');
+    comp.width = outW;
+    comp.height = outH;
+    const compCtx = comp.getContext('2d', { alpha: false });
+    const mapCanvas = map.getCanvas();
+
+    const fileBase = `mapstudio-${state.orientation}-${startSec}s-to-${startSec + lenSec}s`;
+
+    try {
+      let doneMp4 = false;
+      if (typeof VideoEncoder !== 'undefined' && typeof Mp4Muxer !== 'undefined') {
+        const muxer = new Mp4Muxer.Muxer({
+          target: new Mp4Muxer.ArrayBufferTarget(),
+          video: { codec: 'avc', width: outW, height: outH },
+          fastStart: 'in-memory'
+        });
+        let failed = false;
+        const encoder = new VideoEncoder({
+          output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+          error: () => { failed = true; }
+        });
+        encoder.configure({ codec: 'avc1.420028', width: outW, height: outH, bitrate: 6_000_000, framerate: fps });
+
+        const frameUs = Math.round(1_000_000 / fps);
+        for (let i = 0; i <= totalFrames && !failed; i++) {
+          const curSec = startSec + i / fps;
+          const p = Math.min(1, curSec / state.durationSec);
+          renderAt(p, i === 0);
+          await waitTiles(140);
+          compCtx.fillStyle = '#070b14';
+          compCtx.fillRect(0, 0, outW, outH);
+          compCtx.drawImage(mapCanvas, 0, 0, outW, outH);
+          compCtx.drawImage(canvas, 0, 0, outW, outH);
+
+          const vf = new VideoFrame(comp, { timestamp: i * frameUs, duration: frameUs });
+          encoder.encode(vf, { keyFrame: i % fps === 0 });
+          vf.close();
+          $('rec-text').textContent = `Exporting ${Math.round((i / totalFrames) * 100)}%`;
+        }
+
+        if (!failed) {
+          await encoder.flush();
+          encoder.close();
+          muxer.finalize();
+          downloadBlob(new Blob([muxer.target.buffer], { type: 'video/mp4' }), `${fileBase}.mp4`);
+          doneMp4 = true;
+        }
+      }
+
+      if (!doneMp4) {
+        const mime = MediaRecorder.isTypeSupported('video/mp4') ? 'video/mp4' : 'video/webm';
+        const ext = mime.includes('mp4') ? 'mp4' : 'webm';
+        const rec = new MediaRecorder(comp.captureStream(fps), { mimeType: mime, videoBitsPerSecond: 6_000_000 });
+        const parts = [];
+        rec.ondataavailable = (e) => { if (e.data?.size) parts.push(e.data); };
+        rec.start(100);
+        for (let i = 0; i <= totalFrames; i++) {
+          const curSec = startSec + i / fps;
+          const p = Math.min(1, curSec / state.durationSec);
+          renderAt(p, i === 0);
+          await waitTiles(140);
+          compCtx.drawImage(mapCanvas, 0, 0, outW, outH);
+          compCtx.drawImage(canvas, 0, 0, outW, outH);
+          $('rec-text').textContent = `Recording ${Math.round((i / totalFrames) * 100)}%`;
+        }
+        await new Promise((res) => {
+          rec.onstop = () => {
+            downloadBlob(new Blob(parts, { type: mime }), `${fileBase}.${ext}`);
+            res();
+          };
+          rec.stop();
+        });
+      }
+
+      $('exp-status').textContent = `✓ Export पूरा (${startSec}s → ${startSec + lenSec}s)!`;
+      toast('✓ वीडियो डाउनलोड हो गया!');
+    } catch {
+      $('exp-status').textContent = 'Export में दिक्कत आई — Chrome में दोबारा कोशिश करें।';
+    } finally {
+      exporting = false;
+      frame.setAttribute('style', origFrameStyle);
+      map.setPixelRatio(window.devicePixelRatio || 1);
+      map.resize();
+      resizeOverlay();
+      $('btn-export').disabled = false;
+      $('rec-badge').classList.add('hidden');
+      renderAt(progress, true);
+    }
+  }
+
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  function openGoogleStreetView(lat, lng) {
+    const url = `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${lat.toFixed(6)},${lng.toFixed(6)}`;
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
+
+  // Bind UI
   $('btn-pick-start').addEventListener('click', () => {
     state.pickTarget = 'start';
     $('btn-pick-start').classList.add('active');
@@ -444,40 +565,47 @@
     state.pickTarget = 'end';
     $('btn-pick-end').classList.add('active');
     $('btn-pick-start').classList.remove('active');
-    toast('मैप पर क्लिक करके Final Location चुनें');
+    toast('मैप पर क्लिक करके End चुनें');
   });
-  $('mode-satellite').addEventListener('click', () => {
-    state.viewMode = 'satellite';
-    $('mode-satellite').classList.add('active');
-    $('mode-street').classList.remove('active');
-    $('sv-status').textContent = 'Satellite व्यू चालू है — Car सीधे सड़क पर चलेगी।';
-    updateStreetCard(state.routeTable ? progress * state.routeTable.totalKm : 0);
+
+  $('ori-vertical').addEventListener('click', () => {
+    state.orientation = 'vertical';
+    $('ori-vertical').classList.add('active');
+    $('ori-horizontal').classList.remove('active');
+    frame.className = 'video-frame vertical';
+    setTimeout(() => { map.resize(); resizeOverlay(); if (state.routeTable) renderAt(progress, true); }, 60);
   });
-  $('mode-street').addEventListener('click', () => {
-    state.viewMode = 'street';
-    $('mode-street').classList.add('active');
-    $('mode-satellite').classList.remove('active');
-    if (state.svPhotos.length) {
-      $('sv-status').textContent = `✓ ${state.svPhotos.length} Street View फोटो तैयार हैं।`;
-    } else {
-      $('sv-status').textContent = 'इस रास्ते पर KartaView Street View उपलब्ध नहीं है।';
-    }
-    updateStreetCard(state.routeTable ? progress * state.routeTable.totalKm : 0);
+  $('ori-horizontal').addEventListener('click', () => {
+    state.orientation = 'horizontal';
+    $('ori-horizontal').classList.add('active');
+    $('ori-vertical').classList.remove('active');
+    frame.className = 'video-frame horizontal';
+    setTimeout(() => { map.resize(); resizeOverlay(); if (state.routeTable) renderAt(progress, true); }, 60);
   });
+
   $('opt-zoom').addEventListener('input', (e) => {
     state.zoom = Number(e.target.value);
     $('val-zoom').textContent = state.zoom.toFixed(1);
-    if (state.routeTable && !playing) renderAt(progress);
+    if (state.routeTable && !playing) renderAt(progress, true);
   });
   $('opt-tilt').addEventListener('input', (e) => {
     state.tilt = Number(e.target.value);
     $('val-tilt').textContent = `${state.tilt}°`;
-    if (state.routeTable && !playing) renderAt(progress);
+    if (state.routeTable && !playing) renderAt(progress, true);
   });
   $('opt-duration').addEventListener('input', (e) => {
     state.durationSec = Number(e.target.value);
     $('val-duration').textContent = `${state.durationSec}s`;
+    updateExportButtonLabel();
   });
+
+  $('exp-start').addEventListener('input', updateExportButtonLabel);
+  $('exp-length').addEventListener('input', updateExportButtonLabel);
+  $('btn-export').addEventListener('click', exportPartialMp4);
+
+  $('btn-sv-start').addEventListener('click', () => openGoogleStreetView(state.start.lat, state.start.lng));
+  $('btn-sv-current').addEventListener('click', () => openGoogleStreetView(state.currentLatLng.lat, state.currentLatLng.lng));
+
   $('btn-build').addEventListener('click', buildAndPlay);
   $('btn-play').addEventListener('click', () => {
     if (!state.routeTable) return;
@@ -497,8 +625,9 @@
   $('scrubber').addEventListener('input', (e) => {
     if (!state.routeTable) return;
     progress = Number(e.target.value) / 1000;
-    renderAt(progress);
+    renderAt(progress, true);
   });
 
+  updateExportButtonLabel();
   initMap();
 })();
