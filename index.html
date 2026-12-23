@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MapStudio Simple — Satellite & Street View</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&family=Noto+Sans+Devanagari:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Simple Control Panel -->
+    <aside class="panel">
+      <div class="brand">
+        <span class="badge">SIMPLE TEST BUILD</span>
+        <h1>Satellite & Street View</h1>
+      </div>
+
+      <!-- 1. Locations -->
+      <div class="card">
+        <label class="label">1. Initial Location (Start)</label>
+        <div class="row">
+          <input id="start-input" type="text" value="25.74944, 82.68494" placeholder="lat,lng या जगह का नाम..." />
+          <button id="btn-pick-start" class="btn-chip active">📍 Pick</button>
+        </div>
+        <input id="start-name" type="text" value="जौनपुर शाही पुल" placeholder="Start नाम..." />
+      </div>
+
+      <div class="card">
+        <label class="label">2. Final Location (End)</label>
+        <div class="row">
+          <input id="end-input" type="text" value="25.96654, 82.65333" placeholder="lat,lng या जगह का नाम..." />
+          <button id="btn-pick-end" class="btn-chip">📍 Pick</button>
+        </div>
+        <input id="end-name" type="text" value="गुजर ताल, जौनपुर" placeholder="End नाम..." />
+      </div>
+
+      <!-- 2. Only Two View Options: Satellite View | Street View -->
+      <div class="card">
+        <label class="label">View Mode (सिर्फ़ 2 ऑप्शन)</label>
+        <div class="seg">
+          <button id="mode-satellite" class="seg-btn active">🛰️ Satellite View</button>
+          <button id="mode-street" class="seg-btn">🛣️ Street View</button>
+        </div>
+        <small id="sv-status" class="hint">Satellite व्यू चालू है — Car सीधे सड़क पर चलेगी।</small>
+      </div>
+
+      <!-- 3. Zoom, Tilt & Speed -->
+      <div class="card">
+        <label class="slider-row">
+          <span>Zoom (ज़ूम): <strong id="val-zoom">14.5</strong></span>
+          <input id="opt-zoom" type="range" min="10" max="17" step="0.5" value="14.5" />
+        </label>
+        <label class="slider-row">
+          <span>Tilt (3D झुकाव): <strong id="val-tilt">45°</strong></span>
+          <input id="opt-tilt" type="range" min="0" max="60" step="5" value="45" />
+        </label>
+        <label class="slider-row">
+          <span>Speed (अवधि / तेज़ी): <strong id="val-duration">22s</strong></span>
+          <input id="opt-duration" type="range" min="8" max="60" step="1" value="22" />
+        </label>
+      </div>
+
+      <!-- 4. Actions -->
+      <button id="btn-build" class="btn-primary">🚗 Route बनाएँ & Play करें</button>
+      <div class="row">
+        <button id="btn-play" class="btn-secondary" disabled>❚❚ Pause</button>
+        <button id="btn-replay" class="btn-secondary" disabled>↻ Replay</button>
+      </div>
+      <div class="meta-bar">
+        <span id="dist-text">दूरी: -- km</span>
+        <span id="prog-text">0%</span>
+      </div>
+      <input id="scrubber" type="range" min="0" max="1000" value="0" disabled />
+    </aside>
+
+    <!-- Right Map Stage -->
+    <main class="stage">
+      <div id="map"></div>
+      <canvas id="car-canvas"></canvas>
+
+      <!-- Street View Overlay Card (shown only in Street View mode) -->
+      <div id="sv-card" class="sv-card hidden">
+        <div class="sv-tag">STREET VIEW • KartaView</div>
+        <img id="sv-img" alt="Street View" />
+        <div id="sv-caption" class="sv-caption">—</div>
+        <div id="sv-empty" class="sv-empty hidden">
+          इस सड़क पर KartaView की Street View फोटो उपलब्ध नहीं है।
+        </div>
+      </div>
+
+      <div id="toast" class="toast hidden"></div>
+    </main>
+  </div>
+
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>
