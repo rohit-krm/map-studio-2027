@@ -5,6 +5,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
   const $ = (id) => document.getElementById(id);
 
   const state = {
+    activeStep: 1,             // 1 (Setup) | 2 (Locations, Preview & Export)
+    activeTab: 'route',        // 'route' | 'stops' | 'places' | 'export'
     start: { lat: 25.74944, lng: 82.68494, name: 'जौनपुर शाही पुल', pinImg: null, offX: 0, offY: 0 },
     end: { lat: 25.96654, lng: 82.65333, name: 'गुजर ताल, जौनपुर', pinImg: null, offX: 0, offY: 0 },
     pinSize: 1.0,
@@ -18,7 +20,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     glbAnimSpeed: 1.0,
 
     // Initial Attention Hook (High-Zoom + Realistic Jump + Smooth Zoom-Out)
-    hookMode: 'sky_drop',      // 'sky_drop' | 'zoom_punch' | 'hero_spin' | 'rev_launch' | 'none'
+    hookMode: 'sky_drop',
     startHookZoom: 16.6,
     hookSec: 1.8,
 
@@ -34,7 +36,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
       vis: 'near',             // 'near' | 'arrival'
       lat: null,               // null => Auto use state.end
       lng: null,
-      offX: 52,                // default screen offset beside Santa
+      offX: 52,
       offY: -12
     },
     endHoldSec: 5,
@@ -42,7 +44,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     endSantaScale: 1.5,
 
     orientation: 'vertical',
-    cameraMode: 'follow',      // 'follow' | 'north'
+    cameraMode: 'follow',
     showCompass: true,
     showTopBar: true,
     borderStyle: 'cyan_gold',
@@ -52,10 +54,10 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     showLandmarks: true,
     dblClickPin: true,
     lmFont: 'Noto Sans Devanagari',
-    lmStyle: 'halo',           // 'halo' | 'pill' | 'gold'
+    lmStyle: 'halo',
     lmSize: 12,
     lmColor: '#ffffff',
-    lmVis: 'always',           // 'always' | 'proximity'
+    lmVis: 'always',
     lmRadiusKm: 2.5,
 
     dynamicZoom: true,
@@ -87,6 +89,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
   };
 
   let map = null;
+  let mapInitialized = false;
   let startMarker = null;
   let endMarker = null;
   let kidsMarker = null;
@@ -117,13 +120,12 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
   ];
   let stopPassTimes = {};
 
-  // Hitboxes for interactive preview dragging
   let lastClipRect = null;
   let lastSummaryRect = null;
   let lastStartPinRect = null;
   let lastEndPinRect = null;
   let lastKidsRect = null;
-  let dragTarget = null; // 'clip' | 'summary' | 'startPin' | 'endPin' | 'kids' | null
+  let dragTarget = null;
   let dragOffsetX = 0;
   let dragOffsetY = 0;
 
@@ -167,6 +169,50 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
   let kidsMixer = null;
   let kidsClockPrev = 0;
 
+  // ---- 2-Step Wizard & 4-Tab Navigation ----
+  function goToStep(stepNum) {
+    if (exporting) return;
+    state.activeStep = stepNum;
+    const isStep1 = stepNum === 1;
+
+    $('view-step-1').classList.toggle('hidden', !isStep1);
+    $('view-step-2').classList.toggle('hidden', isStep1);
+    $('nav-step-1').classList.toggle('active', isStep1);
+    $('nav-step-2').classList.toggle('active', !isStep1);
+    $('btn-go-step2-top').classList.toggle('hidden', !isStep1);
+    $('btn-go-step1-top').classList.toggle('hidden', isStep1);
+
+    if (isStep1) {
+      if (playing) {
+        playing = false;
+        $('btn-play').textContent = '▶ Play';
+        cancelAnimationFrame(rafId);
+      }
+    } else {
+      if (!mapInitialized) {
+        initMap();
+      } else {
+        setTimeout(() => {
+          map.resize();
+          resizeOverlay();
+          syncInteractiveMarkers();
+          if (state.routeTable) renderAtSec(elapsedSec, true, 0.033);
+        }, 50);
+      }
+    }
+  }
+
+  function switchTab(tabName) {
+    state.activeTab = tabName;
+    document.querySelectorAll('.tab-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.tab === tabName);
+    });
+    ['route', 'stops', 'places', 'export'].forEach((t) => {
+      const el = $(`tab-${t}`);
+      if (el) el.classList.toggle('hidden', t !== tabName);
+    });
+  }
+
   function loadGlbFile(file) {
     const url = URL.createObjectURL(file);
     const loader = new GLTFLoader();
@@ -198,9 +244,9 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
         state.customType = 'glb';
         state.customVehImg = null;
         $('glb-controls').classList.remove('hidden');
-        $('custom-veh-name').textContent = `✓ 3D GLB लोड हो गया: ${file.name.slice(0, 22)}${glbMixer ? ' (Animated!)' : ''}`;
+        $('custom-veh-name').textContent = `✓ 3D GLB लोड हो गया: ${file.name.slice(0, 24)}${glbMixer ? ' (Animated!)' : ''}`;
         toast('✓ 3D .GLB मॉडल तैयार है!');
-        if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
+        if (state.routeTable && !playing && state.activeStep === 2) renderAtSec(elapsedSec, true, 0.033);
         URL.revokeObjectURL(url);
       },
       undefined,
@@ -238,7 +284,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
           kidsMixer = null;
           if (gltf.animations && gltf.animations.length > 0) {
             kidsMixer = new THREE.AnimationMixer(model);
-            gltf.animations.forEach((clip) => kidsMixer.clipAction(clip).play());
+            gltf.animations.forEach((clip) => glbMixerActionSafe(kidsMixer, clip));
           }
 
           state.kids.type = 'glb';
@@ -246,10 +292,10 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
           state.kids.enabled = true;
           $('opt-show-kids').checked = true;
           $('kids-controls').classList.remove('hidden');
-          $('kids-file-name').textContent = `✓ Happy Kids 3D लोड हो गया: ${file.name.slice(0, 24)}${kidsMixer ? ' (Animated!)' : ''}`;
+          $('kids-file-name').textContent = `✓ Happy Kids 3D लोड हो गया: ${file.name.slice(0, 26)}${kidsMixer ? ' (Animated!)' : ''}`;
           syncInteractiveMarkers();
-          toast('✓ Happy Kids 3D क्राउड जुड़ गया! प्रिव्यू में ड्रैग या Pick से सेट करें।');
-          if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
+          toast('✓ Happy Kids 3D क्राउड जुड़ गया!');
+          if (state.routeTable && !playing && state.activeStep === 2) renderAtSec(elapsedSec, true, 0.033);
           URL.revokeObjectURL(url);
         },
         undefined,
@@ -266,13 +312,17 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
         state.kids.enabled = true;
         $('opt-show-kids').checked = true;
         $('kids-controls').classList.remove('hidden');
-        $('kids-file-name').textContent = `✓ अपलोड हो गया: ${file.name.slice(0, 24)}`;
+        $('kids-file-name').textContent = `✓ अपलोड हो गया: ${file.name.slice(0, 26)}`;
         syncInteractiveMarkers();
-        if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
+        if (state.routeTable && !playing && state.activeStep === 2) renderAtSec(elapsedSec, true, 0.033);
         toast('✓ Happy Kids इमेज जुड़ गई!');
       };
       im.src = url;
     }
+  }
+
+  function glbMixerActionSafe(mixer, clip) {
+    try { mixer.clipAction(clip).play(); } catch {}
   }
 
   function renderGlbSnapshot(angRad, sec, tiltOverride = null) {
@@ -562,7 +612,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
   }
 
   function resizeOverlay() {
-    if (exporting) return;
+    if (exporting || state.activeStep !== 2) return;
     const rect = $('map').getBoundingClientRect();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.max(1, Math.floor(rect.width * dpr));
@@ -580,7 +630,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     });
   }
 
-  // ---- Draggable MapLibre Markers for Landmarks, Stops & Happy Kids ----
   function syncInteractiveMarkers() {
     if (!map) return;
     const showEditPins = !playing && !exporting;
@@ -610,7 +659,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
       mk.getElement().title = `${lm.name} (ड्रैग करके Exact पोज़ीशन सेट करें)`;
     });
 
-    // 2. Stops (Orange/Yellow)
+    // 2. Stops (Orange)
     const validStopIds = new Set(state.stops.map((s) => s.id));
     Object.keys(stopMarkers).forEach((id) => {
       if (!validStopIds.has(id)) { stopMarkers[id].remove(); delete stopMarkers[id]; }
@@ -645,7 +694,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
       mk.getElement().title = `Stop: ${st.name} (ड्रैग करके Exact पोज़ीशन सेट करें)`;
     });
 
-    // 3. Kids Marker (Gold, shown only when Kids uploaded & explicit GPS set)
+    // 3. Kids Marker (Gold)
     if (state.kids.type && state.kids.enabled && Number.isFinite(state.kids.lat) && Number.isFinite(state.kids.lng)) {
       if (!kidsMarker) {
         kidsMarker = new maplibregl.Marker({ color: '#facc15', draggable: true, scale: 0.84 })
@@ -733,6 +782,9 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
   }
 
   function initMap() {
+    if (mapInitialized) return;
+    mapInitialized = true;
+
     map = new maplibregl.Map({
       container: 'map',
       maxPitch: 70,
@@ -778,7 +830,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
       $('end-input').value = `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`;
     });
 
-    // Single click: pick Start, End, Happy Kids, or a specific Stop!
     map.on('click', (e) => {
       if (playing || exporting || dragTarget) return;
       const { lat, lng } = e.lngLat;
@@ -815,7 +866,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
       }
     });
 
-    // Double-Click ANYWHERE on map to drop an exact Nearby Place pin
     map.on('dblclick', (e) => {
       if (exporting || !state.dblClickPin) return;
       e.preventDefault();
@@ -831,12 +881,17 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
       resizeOverlay();
       syncInteractiveMarkers();
     });
-    window.addEventListener('resize', () => { if (!exporting) { map.resize(); resizeOverlay(); } });
+    window.addEventListener('resize', () => {
+      if (!exporting && state.activeStep === 2 && map) {
+        map.resize();
+        resizeOverlay();
+      }
+    });
     renderLandmarksList();
   }
 
   function addRouteLayers() {
-    if (!state.routeTable) return;
+    if (!state.routeTable || !map) return;
     if (map.getSource('route-full')) {
       map.getSource('route-full').setData({
         type: 'Feature',
@@ -912,7 +967,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
       div.querySelector('.lm-focus').addEventListener('click', () => {
         if (playing) { playing = false; $('btn-play').textContent = '▶ Play'; cancelAnimationFrame(rafId); }
         syncInteractiveMarkers();
-        map.flyTo({ center: [lm.lng, lm.lat], zoom: Math.max(14.5, map.getZoom()), duration: 650 });
+        if (map) map.flyTo({ center: [lm.lng, lm.lat], zoom: Math.max(14.5, map.getZoom()), duration: 650 });
         toast(`🎯 "${lm.name}" पर फोकस — पिन ड्रैग करके सेट करें!`);
       });
       div.querySelector('.lm-coords').addEventListener('change', (e) => {
@@ -920,7 +975,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
         if (parsed) {
           lm.lat = parsed.lat; lm.lng = parsed.lng;
           syncInteractiveMarkers();
-          map.flyTo({ center: [lm.lng, lm.lat], zoom: Math.max(14.2, map.getZoom()), duration: 500 });
+          if (map) map.flyTo({ center: [lm.lng, lm.lat], zoom: Math.max(14.2, map.getZoom()), duration: 500 });
           if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
           toast('✓ Exact Coordinates सेट हो गए!');
         } else {
@@ -942,7 +997,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     });
   }
 
-  // ---- UPGRADED: Stops with Exact Coordinates + Map Pick + Auto-Snap ----
   function renderStopsList() {
     const list = $('stops-list');
     list.innerHTML = '';
@@ -1031,7 +1085,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
           }
           refreshSpeedProfile();
           syncInteractiveMarkers();
-          map.flyTo({ center: [st.lng, st.lat], zoom: Math.max(14.2, map.getZoom()), duration: 500 });
+          if (map) map.flyTo({ center: [st.lng, st.lat], zoom: Math.max(14.2, map.getZoom()), duration: 500 });
           if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
           toast(`✓ "${st.name}" Exact Coordinates पर सेट हो गया (${st.km} km)!`);
         } else if (e.target.value.trim() !== '') {
@@ -1174,7 +1228,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     });
   }
 
-  // ---- UPGRADED: High-Zoom Start + Realistic Jump + Smooth Zoom-Out ----
   function computeHookFx(isHook, hookFrac) {
     const base = {
       active: false, offX: 0, offY: 0, scaleX: 1, scaleY: 1,
@@ -1187,7 +1240,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     const easeOutCubic = 1 - Math.pow(1 - t, 3);
     const easeInOutCubic = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 
-    // Smooth Zoom-Out from High Start Hook Zoom down to Base Zoom
     const zStart = Math.max(state.zoom, state.startHookZoom);
     const zoomOutFrac = t < 0.35 ? 0 : Math.min(1, (t - 0.35) / 0.65);
     const zEase = zoomOutFrac < 0.5 ? 2 * zoomOutFrac * zoomOutFrac : 1 - Math.pow(-2 * zoomOutFrac + 2, 2) / 2;
@@ -1205,7 +1257,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
         base.shadowScale = 0.25 + 0.75 * p2;
       } else {
         const q = (t - 0.36) / 0.64;
-        // Realistic secondary hop + elastic spring settle
         const bounce = Math.exp(-4.6 * q) * Math.abs(Math.cos(q * Math.PI * 2.5));
         const squash = Math.exp(-5.0 * q) * Math.sin(q * Math.PI * 3.0);
         base.offY = -bounce * 46;
@@ -1257,7 +1308,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
   function drawHookUnderFx(c, x, y, hookFx) {
     if (!hookFx || !hookFx.active) return;
 
-    // Realistic Ground Landing Shadow
     if (hookFx.shadowScale > 0) {
       c.save();
       c.fillStyle = `rgba(0, 0, 0, ${0.42 * hookFx.shadowScale})`;
@@ -1307,7 +1357,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
   function getDynamicZoom(km, activeClip, isEndHold, endHoldFrac, hookFx) {
     if (hookFx && hookFx.active) return Math.min(18.0, hookFx.targetZoom);
     if (isEndHold && state.endHoldSec > 0) {
-      // Smoothly zoom in to user's exact End Map Zoom!
       const ease = 1 - Math.pow(1 - Math.min(1, endHoldFrac * 1.6), 3);
       return Math.min(18.0, state.zoom + (state.endZoom - state.zoom) * ease);
     }
@@ -1561,7 +1610,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     return rect;
   }
 
-  // ---- NEW: Draw Happy Kids 3D Crowd (or Image) at Destination ----
   function drawHappyKids(c, w, h, curKm, totalKm, isEndHold, endHoldFrac, sec) {
     lastKidsRect = null;
     if (!state.kids.enabled || !state.kids.type) return;
@@ -1582,9 +1630,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
         popAlpha = Math.min(1, prox * 2.2);
         popScale = 0.72 + prox * 0.28;
       } else {
-        // Extra joyful pop when Santa arrives!
-        const arrivalBoost = 1 + Math.min(1, endHoldFrac * 2.5) * 0.16;
-        popScale = arrivalBoost;
+        popScale = 1 + Math.min(1, endHoldFrac * 2.5) * 0.16;
       }
     }
 
@@ -1602,7 +1648,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     c.save();
     c.globalAlpha = popAlpha;
 
-    // Soft celebratory glow beneath happy kids during End Hold
     if (isEndHold) {
       const glow = c.createRadialGradient(kx, ky + baseSize * 0.18, 4, kx, ky + baseSize * 0.18, baseSize * 0.48);
       glow.addColorStop(0, 'rgba(250, 204, 21, 0.42)');
@@ -1705,7 +1750,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     c.restore();
   }
 
-  // ---- UPGRADED: Full-Screen Multi-Wave Confetti, Gifts & Flowers ----
   function drawMiniGift(c, size, pal) {
     const s = size;
     c.fillStyle = pal.box;
@@ -1799,7 +1843,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
       if (m < 9) return 'star';
       return 'gift';
     }
-    // festive_deluxe: Rich mix of Gifts + Flowers + Petals + Gradient Foil + Stars
     const m = i % 10;
     if (m < 2) return 'gift';
     if (m < 4) return 'flower';
@@ -1817,7 +1860,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
     c.save();
 
-    // Expanding Golden Glow Ring on wave launch
     if (isBig && waveAge < 0.75) {
       const rp = waveAge / 0.75;
       c.save();
@@ -1831,7 +1873,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
       c.restore();
     }
 
-    // 1. Center Destination Burst
     c.globalAlpha = alpha;
     const centerCount = isBig ? 64 : 34;
     for (let i = 0; i < centerCount; i++) {
@@ -1850,7 +1891,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
       renderConfettiParticle(c, px, py, rot, flip, size, kind, idx);
     }
 
-    // 2. Dual Side Cannons (Bottom-Left + Bottom-Right firing high across ENTIRE screen!)
     if (isBig) {
       const cannons = [
         { ox: -4, oy: h * 0.88, dirX: 1 },
@@ -1880,7 +1920,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
         }
       });
 
-      // 3. Top Full-Width Gift & Flower Shower (Fills upper & middle screen!)
       const topCount = 44;
       for (let i = 0; i < topCount; i++) {
         const idx = seedBase + 300 + i;
@@ -1908,7 +1947,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
       drawSingleConfettiWave(c, cx, cy, ageSec, false, w, h, 0);
       return;
     }
-    // Continuous multi-wave celebration throughout the ENTIRE End Hold!
     const waveInterval = 1.15;
     const maxWaves = Math.max(2, Math.ceil((state.endHoldSec + 0.5) / waveInterval));
     for (let wIdx = 0; wIdx < maxWaves; wIdx++) {
@@ -2167,13 +2205,10 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     if (!isPipSwap) {
       drawLandmarks(c, w, h, vehLat, vehLng);
 
-      // End Finale Santa/Object Scale Boost!
       const endEase = isEndHold ? (1 - Math.pow(1 - Math.min(1, endHoldFrac * 2.2), 3)) : 0;
       const vehScale = 1.0 + endEase * (state.endSantaScale - 1.0);
 
-      // Draw Happy Kids 3D Crowd at Destination!
       drawHappyKids(c, w, h, curKm, totalKm, isEndHold, endHoldFrac, curSec);
-
       drawVehicleSprite(c, carX, carY, ang, vehScale, braking, curSec, hookFx);
 
       const sPt = map.project([state.start.lng, state.start.lat]);
@@ -2325,7 +2360,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
   function renderAtSec(sec, instant = false, dtHint = 0.033) {
     const tbl = state.routeTable;
-    if (!tbl) return { activeClip: null, clipLocalSec: 0 };
+    if (!tbl || !map) return { activeClip: null, clipLocalSec: 0 };
 
     const hookDur = getHookDurationSec();
     const isHook = hookDur > 0 && sec < hookDur;
@@ -2462,13 +2497,12 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     rafId = requestAnimationFrame(loop);
   }
 
-  // ---- Non-blocking Preview Dragging (Summary, Clip, Happy Kids, Start/End Photo Pins) ----
   function hitTest(r, mx, my) {
     return r && mx >= r.cx && mx <= r.cx + r.cw && my >= r.cy && my <= r.cy + r.ch;
   }
 
   frame.addEventListener('mousedown', (e) => {
-    if (exporting) return;
+    if (exporting || state.activeStep !== 2) return;
     const rect = canvas.getBoundingClientRect();
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
@@ -2540,6 +2574,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
   }
 
   async function buildAndPlay() {
+    if (!mapInitialized) initMap();
     $('btn-build').disabled = true;
     $('btn-build').textContent = '⏳ Route बन रहा है...';
     state.start.name = $('start-name').value.trim() || 'Start';
@@ -2557,7 +2592,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
       if (!data.routes?.length) throw new Error('No route');
       const tbl = buildTable(data.routes[0].geometry.coordinates);
 
-      // Re-snap any stops that have explicit lat/lng onto the new route
       state.stops.forEach((st) => {
         if (Number.isFinite(st.lat) && Number.isFinite(st.lng)) {
           st.km = findNearestKmOnRoute(tbl, st.lat, st.lng);
@@ -2676,7 +2710,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     comp.height = outH;
     const compCtx = comp.getContext('2d', { alpha: false });
     const mapCanvas = map.getCanvas();
-    const fileBase = `mapstudio-step12-${state.vehicle}-${fps}fps-${startSec}s-to-${startSec + lenSec}s.mp4`;
+    const fileBase = `mapstudio-pro-${state.vehicle}-${fps}fps-${startSec}s-to-${startSec + lenSec}s.mp4`;
 
     try {
       const muxer = new Mp4Muxer.Muxer({
@@ -2776,7 +2810,19 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     URL.revokeObjectURL(url);
   }
 
-  // ---- Event Listeners ----
+  // ---- Step & Tab Navigation Events ----
+  $('nav-step-1').addEventListener('click', () => goToStep(1));
+  $('nav-step-2').addEventListener('click', () => goToStep(2));
+  $('btn-go-step2-top').addEventListener('click', () => goToStep(2));
+  $('btn-go-step2-hero').addEventListener('click', () => goToStep(2));
+  $('btn-go-step2-bottom').addEventListener('click', () => goToStep(2));
+  $('btn-go-step1-top').addEventListener('click', () => goToStep(1));
+
+  document.querySelectorAll('.tab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  });
+
+  // ---- Control Events ----
   $('start-pin-img').addEventListener('change', (e) => {
     const f = e.target.files?.[0];
     if (!f) return;
@@ -2797,19 +2843,16 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
   });
 
-  // Initial Hook Controls
   $('opt-hook-mode').addEventListener('change', (e) => {
     state.hookMode = e.target.value;
     const isOff = state.hookMode === 'none';
     $('hook-sec-row').classList.toggle('disabled-row', isOff);
     $('hook-zoom-row').classList.toggle('disabled-row', isOff);
     updateExportButtonLabel();
-    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
   });
   $('opt-hook-zoom').addEventListener('input', (e) => {
     state.startHookZoom = Number(e.target.value);
     $('val-hook-zoom').textContent = state.startHookZoom.toFixed(1);
-    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
   });
   $('opt-hook-sec').addEventListener('input', (e) => {
     state.hookSec = Number(e.target.value);
@@ -2817,7 +2860,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     updateExportButtonLabel();
   });
 
-  // Happy Kids 3D Finale Controls
   $('kids-file').addEventListener('change', (e) => {
     const f = e.target.files?.[0];
     if (f) loadKidsFile(f);
@@ -2825,11 +2867,9 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
   $('opt-show-kids').addEventListener('change', (e) => {
     state.kids.enabled = e.target.checked;
     syncInteractiveMarkers();
-    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
   });
   $('btn-kids-rot').addEventListener('click', () => {
     state.kids.rotOffset = (state.kids.rotOffset + Math.PI / 2) % (Math.PI * 2);
-    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
   });
   $('btn-kids-anim').addEventListener('click', () => {
     state.kids.animOn = !state.kids.animOn;
@@ -2839,16 +2879,13 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
   $('opt-kids-size').addEventListener('input', (e) => {
     state.kids.size = Number(e.target.value);
     $('val-kids-size').textContent = `${state.kids.size.toFixed(1)}x`;
-    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
   });
   $('opt-kids-speed').addEventListener('input', (e) => {
     state.kids.animSpeed = Number(e.target.value);
     $('val-kids-speed').textContent = `${state.kids.animSpeed.toFixed(1)}x`;
   });
-  $('opt-kids-vis').addEventListener('change', (e) => {
-    state.kids.vis = e.target.value;
-    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
-  });
+  $('opt-kids-vis').addEventListener('change', (e) => { state.kids.vis = e.target.value; });
+
   $('kids-coords').addEventListener('change', (e) => {
     const val = e.target.value.trim();
     if (!val) {
@@ -2862,7 +2899,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
       state.kids.lat = parsed.lat; state.kids.lng = parsed.lng;
       state.kids.offX = 0; state.kids.offY = 0;
       syncInteractiveMarkers();
-      map.flyTo({ center: [parsed.lng, parsed.lat], zoom: Math.max(15.0, map.getZoom()), duration: 500 });
+      if (map) map.flyTo({ center: [parsed.lng, parsed.lat], zoom: Math.max(15.0, map.getZoom()), duration: 500 });
       if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
       toast('✓ Happy Kids Exact Coordinates सेट हो गए!');
     } else {
@@ -2883,7 +2920,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     toast('Happy Kids पोज़ीशन रीसेट हो गई');
   });
 
-  // End Finale Zoom & Santa Scale
   $('opt-endhold').addEventListener('input', (e) => {
     state.endHoldSec = Number(e.target.value);
     $('val-endhold').textContent = `${state.endHoldSec.toFixed(1)}s`;
@@ -2892,25 +2928,18 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
   $('opt-end-zoom').addEventListener('input', (e) => {
     state.endZoom = Number(e.target.value);
     $('val-end-zoom').textContent = state.endZoom.toFixed(1);
-    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
   });
   $('opt-end-santa').addEventListener('input', (e) => {
     state.endSantaScale = Number(e.target.value);
     $('val-end-santa').textContent = `${state.endSantaScale.toFixed(1)}x`;
-    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
   });
 
-  // Border Controls
-  $('opt-border-style').addEventListener('change', (e) => {
-    state.borderStyle = e.target.value;
-    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
-  });
+  $('opt-border-style').addEventListener('change', (e) => { state.borderStyle = e.target.value; });
   $('opt-border-width').addEventListener('input', (e) => {
     state.borderWidth = Number(e.target.value);
-    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
+    $('val-border-w').textContent = `${state.borderWidth}px`;
   });
 
-  // Nearby Landmarks Controls
   $('opt-show-landmarks').addEventListener('change', (e) => {
     state.showLandmarks = e.target.checked;
     syncInteractiveMarkers();
@@ -2924,6 +2953,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     }
   });
   $('btn-add-landmark').addEventListener('click', () => {
+    if (!map) return;
     const c = map.getCenter();
     addLandmarkAt(c.lat, c.lng, null);
   });
@@ -2958,20 +2988,14 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
   });
 
-  // Confetti Theme
-  $('opt-confetti-theme').addEventListener('change', (e) => {
-    state.confettiTheme = e.target.value;
-    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
-  });
+  $('opt-confetti-theme').addEventListener('change', (e) => { state.confettiTheme = e.target.value; });
 
-  // Vehicle Buttons + GLB / 2D Custom Upload
   document.querySelectorAll('.veh-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       document.querySelectorAll('.veh-btn').forEach((b) => b.classList.remove('active'));
       btn.classList.add('active');
       state.vehicle = btn.dataset.veh;
       $('custom-veh-box').classList.toggle('hidden', state.vehicle !== 'custom');
-      if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
     });
   });
 
@@ -2989,7 +3013,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
         state.customVehImg = im;
         $('glb-controls').classList.add('hidden');
         $('custom-veh-name').textContent = `✓ अपलोड हो गया: ${file.name.slice(0, 24)}`;
-        if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
       };
       im.src = url;
     }
@@ -2997,7 +3020,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
   $('btn-glb-rot').addEventListener('click', () => {
     state.glbRotOffset = (state.glbRotOffset + Math.PI / 2) % (Math.PI * 2);
-    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
   });
   $('btn-glb-anim').addEventListener('click', () => {
     state.glbAnimOn = !state.glbAnimOn;
@@ -3008,11 +3030,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     state.glbAnimSpeed = Number(e.target.value);
     $('val-glb-speed').textContent = `${state.glbAnimSpeed.toFixed(1)}x`;
   });
-
-  $('opt-santa-on-car').addEventListener('change', (e) => {
-    state.santaOnCar = e.target.checked;
-    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
-  });
+  $('opt-santa-on-car').addEventListener('change', (e) => { state.santaOnCar = e.target.checked; });
 
   $('fps-30').addEventListener('click', () => {
     state.exportFps = 30;
@@ -3041,14 +3059,14 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     $('ori-vertical').classList.add('active');
     $('ori-horizontal').classList.remove('active');
     frame.className = 'video-frame vertical';
-    setTimeout(() => { map.resize(); resizeOverlay(); if (state.routeTable) renderAtSec(elapsedSec, true, 0.033); }, 60);
+    if (map && state.activeStep === 2) setTimeout(() => { map.resize(); resizeOverlay(); if (state.routeTable) renderAtSec(elapsedSec, true, 0.033); }, 60);
   });
   $('ori-horizontal').addEventListener('click', () => {
     state.orientation = 'horizontal';
     $('ori-horizontal').classList.add('active');
     $('ori-vertical').classList.remove('active');
     frame.className = 'video-frame horizontal';
-    setTimeout(() => { map.resize(); resizeOverlay(); if (state.routeTable) renderAtSec(elapsedSec, true, 0.033); }, 60);
+    if (map && state.activeStep === 2) setTimeout(() => { map.resize(); resizeOverlay(); if (state.routeTable) renderAtSec(elapsedSec, true, 0.033); }, 60);
   });
 
   function syncCompassControl() {
@@ -3067,37 +3085,26 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     $('cam-north').classList.add('active');
     $('cam-follow').classList.remove('active');
     syncCompassControl();
-    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
   });
-  $('opt-compass').addEventListener('change', (e) => {
-    state.showCompass = e.target.checked;
-    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
-  });
+  $('opt-compass').addEventListener('change', (e) => { state.showCompass = e.target.checked; });
 
-  $('opt-top-bar').addEventListener('change', (e) => {
-    state.showTopBar = e.target.checked;
-    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
-  });
+  $('opt-top-bar').addEventListener('change', (e) => { state.showTopBar = e.target.checked; });
   $('opt-dyn-zoom').addEventListener('change', (e) => { state.dynamicZoom = e.target.checked; });
   $('opt-zoom').addEventListener('input', (e) => {
     state.zoom = Number(e.target.value);
     $('val-zoom').textContent = state.zoom.toFixed(1);
-    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
   });
   $('opt-tilt').addEventListener('input', (e) => {
     state.tilt = Number(e.target.value);
     $('val-tilt').textContent = `${state.tilt}°`;
-    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
   });
   $('opt-car-size').addEventListener('input', (e) => {
     state.carSize = Number(e.target.value);
     $('val-car-size').textContent = `${state.carSize.toFixed(1)}x`;
-    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
   });
   $('opt-car-offset').addEventListener('input', (e) => {
     state.carOffsetPct = Number(e.target.value);
     $('val-car-offset').textContent = `${state.carOffsetPct}%`;
-    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
   });
   $('opt-duration').addEventListener('input', (e) => {
     state.durationSec = Number(e.target.value);
@@ -3121,14 +3128,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     refreshSpeedProfile();
   });
 
-  $('opt-summary').addEventListener('change', (e) => {
-    state.showSummary = e.target.checked;
-    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
-  });
-  $('opt-end-confetti').addEventListener('change', (e) => {
-    state.showEndConfetti = e.target.checked;
-    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
-  });
+  $('opt-summary').addEventListener('change', (e) => { state.showSummary = e.target.checked; });
+  $('opt-end-confetti').addEventListener('change', (e) => { state.showEndConfetti = e.target.checked; });
   $('summary-title').addEventListener('input', (e) => { state.summaryTitle = e.target.value; });
   $('summary-text').addEventListener('input', (e) => { state.summaryText = e.target.value; });
 
@@ -3200,5 +3201,4 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
   syncCompassControl();
   updateExportButtonLabel();
-  initMap();
 })();
