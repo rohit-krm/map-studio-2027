@@ -5,14 +5,18 @@
     start: { lat: 25.74944, lng: 82.68494, name: 'जौनपुर शाही पुल' },
     end: { lat: 25.96654, lng: 82.65333, name: 'गुजर ताल, जौनपुर' },
     pickTarget: 'start',
-    orientation: 'vertical', // 'vertical' | 'horizontal'
+    orientation: 'vertical',   // 'vertical' | 'horizontal'
+    cameraMode: 'follow',      // 'follow' | 'north'
+    showCompass: true,         // subtle faded N-E-S-W compass
+    boardStyle: 'green',       // 'green' | 'yellow' | 'pill'
     dynamicZoom: true,
     zoom: 14.2,
-    tilt: 48,
+    tilt: 55,                  // 0 - 75°
     durationSec: 24,
     expStartSec: 0,
     expLengthSec: 10,
-    clips: [], // { id, startKm, endKm, label, type: 'image'|'video'|null, url: null, imgEl: null, videoEl: null }
+    stops: [],                 // { id, name, km }
+    clips: [],                 // { id, startKm, endKm, label, position, sizePct, pipCorner, type, url, imgEl, videoEl }
     routeTable: null
   };
 
@@ -56,14 +60,8 @@
     return (toDeg(Math.atan2(Math.sin(l) * Math.cos(p2), Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(l))) + 360) % 360;
   }
 
-  function angleDiff(a, b) {
-    return Math.abs(((b - a + 540) % 360) - 180);
-  }
-
-  function lerpAngle(a, b, t) {
-    const diff = ((b - a + 540) % 360) - 180;
-    return (a + diff * t + 360) % 360;
-  }
+  function angleDiff(a, b) { return Math.abs(((b - a + 540) % 360) - 180); }
+  function lerpAngle(a, b, t) { return (a + (((b - a + 540) % 360) - 180) * t + 360) % 360; }
 
   function buildTable(coords) {
     const cumKm = [0];
@@ -74,8 +72,6 @@
       i < coords.length - 1 ? bearingDeg(coords[i][0], coords[i][1], coords[i + 1][0], coords[i + 1][1]) : 0
     );
     bearings[coords.length - 1] = bearings[coords.length - 2] || 0;
-
-    // Detect curves for smooth automatic Dynamic Zoom-In
     const totalKm = Math.max(0.05, cumKm[cumKm.length - 1]);
     const turns = [];
     const step = Math.max(1, Math.floor(coords.length / 180));
@@ -153,6 +149,7 @@
   function initMap() {
     map = new maplibregl.Map({
       container: 'map',
+      maxPitch: 75, // Allow tilt up to 75°!
       style: {
         version: 8,
         sources: {
@@ -245,6 +242,37 @@
     });
   }
 
+  // ---- Stops List UI ----
+  function renderStopsList() {
+    const list = $('stops-list');
+    list.innerHTML = '';
+    const maxKm = state.routeTable ? state.routeTable.totalKm : 30;
+    state.stops.forEach((st, idx) => {
+      const div = document.createElement('div');
+      div.className = 'stop-item';
+      div.innerHTML = `
+        <div class="stop-head">
+          <span>🚩 Stop #${idx + 1}</span>
+          <button class="btn-x">✕</button>
+        </div>
+        <div class="grid-2">
+          <input type="text" class="st-name" value="${st.name}" placeholder="स्टॉप नाम..." />
+          <input type="number" class="st-km" step="0.5" min="0.2" max="${maxKm.toFixed(1)}" value="${st.km}" title="KM" />
+        </div>
+      `;
+      div.querySelector('.btn-x').addEventListener('click', () => {
+        state.stops.splice(idx, 1);
+        renderStopsList();
+      });
+      div.querySelector('.st-name').addEventListener('input', (e) => { st.name = e.target.value; });
+      div.querySelector('.st-km').addEventListener('input', (e) => {
+        st.km = Math.max(0.1, Math.min(maxKm, parseFloat(e.target.value) || 0.5));
+      });
+      list.appendChild(div);
+    });
+  }
+
+  // ---- Clips List UI (with Position, Size & PiP Corner!) ----
   function renderClipsList() {
     const list = $('clips-list');
     list.innerHTML = '';
@@ -262,6 +290,28 @@
           <input type="number" class="c-end" step="0.5" min="0.5" max="${maxKm.toFixed(1)}" value="${clip.endKm}" title="End km" />
           <span class="hint">km</span>
         </div>
+        <div class="grid-2">
+          <select class="c-pos" title="Screen Position">
+            <option value="center" ${clip.position === 'center' ? 'selected' : ''}>Center</option>
+            <option value="top" ${clip.position === 'top' ? 'selected' : ''}>Top</option>
+            <option value="bottom" ${clip.position === 'bottom' ? 'selected' : ''}>Bottom</option>
+            <option value="top_left" ${clip.position === 'top_left' ? 'selected' : ''}>Top-Left</option>
+            <option value="top_right" ${clip.position === 'top_right' ? 'selected' : ''}>Top-Right</option>
+            <option value="bot_left" ${clip.position === 'bot_left' ? 'selected' : ''}>Bottom-Left</option>
+            <option value="bot_right" ${clip.position === 'bot_right' ? 'selected' : ''}>Bottom-Right</option>
+            <option value="pip_full" ${clip.position === 'pip_full' ? 'selected' : ''}>PiP Swap (Clip Full + Map Corner)</option>
+          </select>
+          <select class="c-pip" title="PiP Map Corner (in PiP mode)">
+            <option value="br" ${clip.pipCorner === 'br' ? 'selected' : ''}>Map: Bottom-Right</option>
+            <option value="bl" ${clip.pipCorner === 'bl' ? 'selected' : ''}>Map: Bottom-Left</option>
+            <option value="tr" ${clip.pipCorner === 'tr' ? 'selected' : ''}>Map: Top-Right</option>
+            <option value="tl" ${clip.pipCorner === 'tl' ? 'selected' : ''}>Map: Top-Left</option>
+          </select>
+        </div>
+        <label class="slider-row" style="font-size:10.5px;">
+          <span>Size: <strong>${clip.sizePct}%</strong></span>
+          <input type="range" class="c-size" min="35" max="95" step="5" value="${clip.sizePct}" />
+        </label>
         <div class="row-between">
           <label class="btn-chip" style="cursor:pointer;">
             📎 ${clip.url ? 'फाइल बदलें' : 'फोटो / MP4 चुनें'}
@@ -280,6 +330,12 @@
       });
       div.querySelector('.c-end').addEventListener('input', (e) => {
         clip.endKm = Math.min(maxKm, Math.max(clip.startKm + 0.2, parseFloat(e.target.value) || 0.5));
+      });
+      div.querySelector('.c-pos').addEventListener('change', (e) => { clip.position = e.target.value; });
+      div.querySelector('.c-pip').addEventListener('change', (e) => { clip.pipCorner = e.target.value; });
+      div.querySelector('.c-size').addEventListener('input', (e) => {
+        clip.sizePct = Number(e.target.value);
+        div.querySelector('.slider-row strong').textContent = `${clip.sizePct}%`;
       });
       div.querySelector('.c-file').addEventListener('change', (e) => {
         const file = e.target.files?.[0];
@@ -304,7 +360,7 @@
           clip.videoEl = null;
         }
         renderClipsList();
-        toast('✓ क्लिप सीधे वीडियो में रेंडर होगी!');
+        toast('✓ क्लिप जुड़ गई — पोजीशन/PiP अपनी पसंद से चुनें!');
       });
       list.appendChild(div);
     });
@@ -314,7 +370,7 @@
     let target = state.zoom;
     if (!state.dynamicZoom || !state.routeTable) return target;
     if (activeClip) {
-      target = Math.min(17.0, state.zoom + 1.6);
+      target = Math.min(17.0, state.zoom + 1.4);
     } else {
       for (const t of state.routeTable.turns) {
         const d = Math.abs(km - t.km);
@@ -328,19 +384,209 @@
     return target;
   }
 
-  function drawOverlayOn(c, w, h, carX, carY, ang, curKm, totalKm, activeClip, clipFrac, includeAttribution) {
+  function drawCompass(c, w, h) {
+    if (!state.showCompass) return;
+    const pad = 16;
+    c.save();
+    c.font = '800 13px Inter, sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    // Subtle faded N-E-S-W indicators on screen edges (fade slightly with shadow for visibility on satellite!)
+    c.shadowColor = 'rgba(0,0,0,0.85)';
+    c.shadowBlur = 6;
+    c.fillStyle = 'rgba(248, 250, 252, 0.38)';
+    c.fillText('N', w / 2, pad + 6);
+    c.fillText('S', w / 2, h - pad - 12);
+    c.fillText('W', pad + 6, h / 2);
+    c.fillText('E', w - pad - 6, h / 2);
+    c.restore();
+  }
+
+  function drawStopBoard(c, w, h, x, y, name, distKm, isPassed) {
+    if (!name || x < -60 || x > w + 60 || y < -30 || y > h + 30) return;
+    // Perspective scaling: visible from far (0.72x), bigger as car approaches (1.18x), shrinks behind (0.68x)
+    const maxVisKm = Math.max(2.5, (state.routeTable?.totalKm || 20) * 0.28);
+    if (distKm > maxVisKm) return;
+    const prox = Math.max(0, 1 - distKm / maxVisKm);
+    const scale = isPassed ? Math.max(0.62, 0.95 - (1 - prox) * 0.35) : (0.70 + prox * 0.48);
+
+    c.save();
+    const fs = Math.round(12 * scale);
+    c.font = `800 ${fs}px "Noto Sans Devanagari", "Inter", sans-serif`;
+    const bw = Math.min(w - 28, c.measureText(name).width + 20 * scale);
+    const bh = Math.round(25 * scale);
+    const poleH = Math.round(18 * scale);
+    const bx = Math.max(10, Math.min(w - bw - 10, x - bw / 2));
+    const by = Math.max(14, Math.min(h - bh - 26, y - poleH - bh));
+
+    if (state.boardStyle === 'green' || state.boardStyle === 'yellow') {
+      c.strokeStyle = '#cbd5e1';
+      c.lineWidth = Math.max(1.5, 2 * scale);
+      c.beginPath();
+      c.moveTo(bx + bw * 0.24, by + bh);
+      c.lineTo(bx + bw * 0.24, by + bh + poleH * 0.85);
+      c.moveTo(bx + bw * 0.76, by + bh);
+      c.lineTo(bx + bw * 0.76, by + bh + poleH * 0.85);
+      c.stroke();
+    }
+
+    c.fillStyle = state.boardStyle === 'green'
+      ? (isPassed ? '#15803d' : '#166534')
+      : state.boardStyle === 'yellow'
+      ? '#facc15'
+      : 'rgba(9,13,22,0.88)';
+    c.strokeStyle = state.boardStyle === 'yellow' ? '#111827' : '#ffffff';
+    c.lineWidth = Math.max(1.2, 1.8 * scale);
+    c.beginPath(); c.roundRect(bx, by, bw, bh, 5 * scale); c.fill(); c.stroke();
+
+    c.fillStyle = state.boardStyle === 'yellow' ? '#090d16' : '#ffffff';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText(name, bx + bw / 2, by + bh / 2 + 0.5, bw - 8);
+    c.restore();
+  }
+
+  function getClipRect(w, h, pos, sizePct, iw, ih) {
+    const pad = 16;
+    const cw = Math.round(w * (sizePct / 100));
+    const aspect = ih / Math.max(1, iw);
+    const ch = Math.min(Math.round(h * 0.65), Math.round(cw * Math.max(0.5, Math.min(1.25, aspect))));
+    let cx = (w - cw) / 2;
+    let cy = (h - ch) / 2;
+    if (pos === 'top') { cy = pad + 32; }
+    else if (pos === 'bottom') { cy = h - ch - pad - 24; }
+    else if (pos === 'top_left') { cx = pad; cy = pad + 32; }
+    else if (pos === 'top_right') { cx = w - cw - pad; cy = pad + 32; }
+    else if (pos === 'bot_left') { cx = pad; cy = h - ch - pad - 24; }
+    else if (pos === 'bot_right') { cx = w - cw - pad; cy = h - ch - pad - 24; }
+    return { cx, cy, cw, ch };
+  }
+
+  function drawOverlayOn(c, w, h, mapCanvas, carX, carY, ang, curKm, totalKm, activeClip, clipFrac, includeAttribution) {
     c.clearRect(0, 0, w, h);
 
-    // Start & End labels
-    const sPt = map.project([state.start.lng, state.start.lat]);
-    const ePt = map.project([state.end.lng, state.end.lat]);
-    drawTag(c, w, h, sPt.x, sPt.y - 18, state.start.name, '#22c55e');
-    drawTag(c, w, h, ePt.x, ePt.y - 18, state.end.name, '#ef4444');
+    const isPipSwap = Boolean(activeClip && activeClip.position === 'pip_full' && (activeClip.videoEl || activeClip.imgEl));
 
-    // Car
+    if (!isPipSwap) {
+      // Standard mode: Stops, Start/End & Car directly on main satellite map
+      const sPt = map.project([state.start.lng, state.start.lat]);
+      const ePt = map.project([state.end.lng, state.end.lat]);
+      drawTag(c, w, h, sPt.x, sPt.y - 18, state.start.name, '#22c55e');
+      drawTag(c, w, h, ePt.x, ePt.y - 18, state.end.name, '#ef4444');
+
+      state.stops.forEach((st) => {
+        if (!st.name) return;
+        const sp = sampleAt(state.routeTable, st.km);
+        const pt = map.project([sp.lng, sp.lat]);
+        drawStopBoard(c, w, h, pt.x, pt.y, st.name, Math.abs(st.km - curKm), curKm >= st.km);
+      });
+
+      drawCarSprite(c, carX, carY, ang, 1.0);
+    }
+
+    // Active In-Video Clip / Photo
+    if (activeClip && (activeClip.videoEl || activeClip.imgEl)) {
+      const el = activeClip.videoEl || activeClip.imgEl;
+      const iw = el.videoWidth || el.naturalWidth || el.width;
+      const ih = el.videoHeight || el.naturalHeight || el.height;
+      if (iw && ih) {
+        const alpha = Math.max(0, Math.min(1, clipFrac * 6, (1 - clipFrac) * 6));
+
+        if (isPipSwap) {
+          // FULLSCREEN Clip + Travelling Map shrinks into chosen corner (PiP)!
+          c.save();
+          c.globalAlpha = alpha;
+          c.fillStyle = '#070b14';
+          c.fillRect(0, 0, w, h);
+          const zoomPush = activeClip.type === 'image' ? (1.0 + clipFrac * 0.08) : 1.0;
+          const sc = Math.max(w / iw, h / ih) * zoomPush;
+          const dw = iw * sc, dh = ih * sc;
+          c.drawImage(el, (w - dw) / 2, (h - dh) / 2, dw, dh);
+
+          // Draw Mini PiP Map in corner!
+          const pw = Math.round(w * 0.30);
+          const ph = Math.round(h * 0.24);
+          const pad = 14;
+          let px = w - pw - pad, py = h - ph - pad - 20;
+          if (activeClip.pipCorner === 'bl') { px = pad; py = h - ph - pad - 20; }
+          else if (activeClip.pipCorner === 'tr') { px = w - pw - pad; py = pad + 38; }
+          else if (activeClip.pipCorner === 'tl') { px = pad; py = pad + 38; }
+
+          c.shadowColor = 'rgba(0,0,0,0.75)'; c.shadowBlur = 16;
+          c.beginPath(); c.roundRect(px, py, pw, ph, 10); c.fillStyle = '#090d16'; c.fill();
+          c.shadowBlur = 0;
+
+          c.save();
+          c.beginPath(); c.roundRect(px, py, pw, ph, 10); c.clip();
+          c.drawImage(mapCanvas, px, py, pw, ph);
+          // Mini car dot inside PiP
+          drawCarSprite(c, px + pw * (carX / w), py + ph * (carY / h), ang, 0.45);
+          c.restore();
+
+          c.strokeStyle = '#00e5ff'; c.lineWidth = 2;
+          c.beginPath(); c.roundRect(px, py, pw, ph, 10); c.stroke();
+          c.restore();
+        } else {
+          // Positioned Floating Card (Center / Top / Bottom / Corner)
+          const { cx, cy, cw, ch } = getClipRect(w, h, activeClip.position, activeClip.sizePct, iw, ih);
+          c.save();
+          c.globalAlpha = alpha;
+          c.shadowColor = 'rgba(0,0,0,0.65)'; c.shadowBlur = 18;
+          c.fillStyle = '#090d16';
+          c.beginPath(); c.roundRect(cx, cy, cw, ch, 12); c.fill();
+          c.shadowBlur = 0;
+
+          c.save();
+          c.beginPath(); c.roundRect(cx, cy, cw, ch, 12); c.clip();
+          const zoomPush = activeClip.type === 'image' ? (1.0 + clipFrac * 0.08) : 1.0;
+          const sc = Math.max(cw / iw, ch / ih) * zoomPush;
+          const dw = iw * sc, dh = ih * sc;
+          c.drawImage(el, cx + (cw - dw) / 2, cy + (ch - dh) / 2, dw, dh);
+          c.restore();
+
+          c.strokeStyle = '#f97316'; c.lineWidth = 2.2;
+          c.beginPath(); c.roundRect(cx, cy, cw, ch, 12); c.stroke();
+          c.restore();
+        }
+      }
+    }
+
+    // Subtle Faded N-E-S-W Compass (only in North-Up or whenever toggled ON)
+    drawCompass(c, w, h);
+
+    // Distance Pill
     c.save();
-    c.translate(carX, carY);
+    const distTxt = `${curKm.toFixed(1)} / ${totalKm.toFixed(1)} km`;
+    c.font = '800 12px Inter, sans-serif';
+    const dw = c.measureText(distTxt).width + 20;
+    c.fillStyle = 'rgba(8,13,22,0.78)';
+    c.strokeStyle = 'rgba(255,255,255,0.18)';
+    c.lineWidth = 1;
+    c.beginPath(); c.roundRect(w - dw - 12, 12, dw, 28, 8); c.fill(); c.stroke();
+    c.fillStyle = '#4ade80';
+    c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText(distTxt, w - dw / 2 - 12, 26);
+    c.restore();
+
+    if (includeAttribution) {
+      c.save();
+      const attr = 'Imagery © Esri, Maxar, Earthstar Geographics';
+      c.font = '600 9.5px Inter, sans-serif';
+      const aw = c.measureText(attr).width + 12;
+      c.fillStyle = 'rgba(8,13,22,0.68)';
+      c.beginPath(); c.roundRect(w - aw - 8, h - 22, aw, 16, 4); c.fill();
+      c.fillStyle = 'rgba(248,250,252,0.88)';
+      c.textAlign = 'right'; c.textBaseline = 'middle';
+      c.fillText(attr, w - 14, h - 14);
+      c.restore();
+    }
+  }
+
+  function drawCarSprite(c, x, y, ang, scale = 1) {
+    c.save();
+    c.translate(x, y);
     c.rotate(ang);
+    c.scale(scale, scale);
     c.fillStyle = 'rgba(0,0,0,0.45)';
     c.beginPath(); c.roundRect(-12, -23, 24, 46, 7); c.fill();
     c.fillStyle = '#ffffff';
@@ -355,80 +601,6 @@
     c.fillRect(-8, -21.5, 4.5, 2.2);
     c.fillRect(3.5, -21.5, 4.5, 2.2);
     c.restore();
-
-    // In-Video Road Clip / Photo Cinema Card (renders directly inside MP4!)
-    if (activeClip && (activeClip.videoEl || activeClip.imgEl)) {
-      const el = activeClip.videoEl || activeClip.imgEl;
-      const iw = el.videoWidth || el.naturalWidth || el.width;
-      const ih = el.videoHeight || el.naturalHeight || el.height;
-      if (iw && ih) {
-        const alpha = Math.max(0, Math.min(1, clipFrac * 6, (1 - clipFrac) * 6));
-        const cw = Math.min(w * 0.88, 520);
-        const ch = Math.min(h * 0.44, cw * 0.62);
-        const cx = (w - cw) / 2;
-        const cy = (h - ch) * 0.38;
-
-        c.save();
-        c.globalAlpha = alpha;
-        c.shadowColor = 'rgba(0,0,0,0.65)';
-        c.shadowBlur = 18;
-        c.fillStyle = '#090d16';
-        c.beginPath(); c.roundRect(cx, cy, cw, ch, 12); c.fill();
-        c.shadowBlur = 0;
-
-        c.save();
-        c.beginPath(); c.roundRect(cx, cy, cw, ch, 12); c.clip();
-        const zoomPush = activeClip.type === 'image' ? (1.0 + clipFrac * 0.08) : 1.0;
-        const sc = Math.max(cw / iw, ch / ih) * zoomPush;
-        const dw = iw * sc, dh = ih * sc;
-        c.drawImage(el, cx + (cw - dw) / 2, cy + (ch - dh) / 2, dw, dh);
-        c.restore();
-
-        c.strokeStyle = '#f97316';
-        c.lineWidth = 2.2;
-        c.beginPath(); c.roundRect(cx, cy, cw, ch, 12); c.stroke();
-
-        const tag = 'ON-ROAD VIEW';
-        c.font = '800 10px Inter, sans-serif';
-        const tw = c.measureText(tag).width + 14;
-        c.fillStyle = 'rgba(234,88,12,0.92)';
-        c.beginPath(); c.roundRect(cx + 8, cy + 8, tw, 18, 99); c.fill();
-        c.fillStyle = '#fff';
-        c.textAlign = 'left';
-        c.textBaseline = 'middle';
-        c.fillText(tag, cx + 15, cy + 17);
-        c.restore();
-      }
-    }
-
-    // Distance pill
-    c.save();
-    const distTxt = `${curKm.toFixed(1)} / ${totalKm.toFixed(1)} km`;
-    c.font = '800 12px Inter, sans-serif';
-    const dw = c.measureText(distTxt).width + 20;
-    c.fillStyle = 'rgba(8,13,22,0.78)';
-    c.strokeStyle = 'rgba(255,255,255,0.18)';
-    c.lineWidth = 1;
-    c.beginPath(); c.roundRect(w - dw - 12, 12, dw, 28, 8); c.fill(); c.stroke();
-    c.fillStyle = '#4ade80';
-    c.textAlign = 'center';
-    c.textBaseline = 'middle';
-    c.fillText(distTxt, w - dw / 2 - 12, 26);
-    c.restore();
-
-    if (includeAttribution) {
-      c.save();
-      const attr = 'Imagery © Esri, Maxar, Earthstar Geographics';
-      c.font = '600 9.5px Inter, sans-serif';
-      const aw = c.measureText(attr).width + 12;
-      c.fillStyle = 'rgba(8,13,22,0.68)';
-      c.beginPath(); c.roundRect(w - aw - 8, h - 22, aw, 16, 4); c.fill();
-      c.fillStyle = 'rgba(248,250,252,0.88)';
-      c.textAlign = 'right';
-      c.textBaseline = 'middle';
-      c.fillText(attr, w - 14, h - 14);
-      c.restore();
-    }
   }
 
   function drawTag(c, w, h, x, y, text, color) {
@@ -443,8 +615,7 @@
     c.lineWidth = 1.5;
     c.beginPath(); c.roundRect(bx, by, bw, 24, 7); c.fill(); c.stroke();
     c.fillStyle = '#fff';
-    c.textAlign = 'center';
-    c.textBaseline = 'middle';
+    c.textAlign = 'center'; c.textBaseline = 'middle';
     c.fillText(text, bx + bw / 2, by + 12.5);
     c.restore();
   }
@@ -469,7 +640,9 @@
 
     const targetZoom = getDynamicZoom(km, activeClip);
     smoothZoom = instant ? targetZoom : smoothZoom + (targetZoom - smoothZoom) * 0.09;
-    smoothBearing = instant ? s.bearing : lerpAngle(smoothBearing, s.bearing, 0.14);
+
+    const targetBearing = state.cameraMode === 'north' ? 0 : s.bearing;
+    smoothBearing = instant ? targetBearing : lerpAngle(smoothBearing, targetBearing, 0.14);
 
     map.jumpTo({
       center: [s.lng, s.lat],
@@ -506,7 +679,20 @@
       smoothAngle += diff * 0.35;
     }
 
-    drawOverlayOn(ctx, $('map').clientWidth, $('map').clientHeight, pt1.x, pt1.y, smoothAngle, km, tbl.totalKm, activeClip, clipFrac, exporting);
+    drawOverlayOn(
+      ctx,
+      $('map').clientWidth,
+      $('map').clientHeight,
+      map.getCanvas(),
+      pt1.x,
+      pt1.y,
+      smoothAngle,
+      km,
+      tbl.totalKm,
+      activeClip,
+      clipFrac,
+      exporting
+    );
 
     $('scrubber').value = Math.round(p * 1000);
     $('prog-text').textContent = `${(p * state.durationSec).toFixed(1)}s / ${state.durationSec.toFixed(1)}s`;
@@ -549,7 +735,7 @@
       addRouteLayers();
       progress = 0;
       smoothZoom = state.zoom;
-      smoothBearing = state.routeTable.bearings[0] || 0;
+      smoothBearing = state.cameraMode === 'north' ? 0 : (state.routeTable.bearings[0] || 0);
       lastTs = null;
       playing = true;
       $('btn-play').disabled = false;
@@ -559,7 +745,7 @@
       $('btn-play').textContent = '❚❚ Pause';
       cancelAnimationFrame(rafId);
       rafId = requestAnimationFrame(loop);
-      toast('✓ Route तैयार है — Dynamic Zoom & In-Video Clip चालू!');
+      toast('✓ Route तैयार है — Stops, PiP और North-Up कंट्रोल चालू!');
     } catch {
       toast('रास्ता नहीं मिला — Start/End लोकेशन चेक करें।');
     } finally {
@@ -630,7 +816,7 @@
     comp.height = outH;
     const compCtx = comp.getContext('2d', { alpha: false });
     const mapCanvas = map.getCanvas();
-    const fileBase = `mapstudio-${state.orientation}-${startSec}s-to-${startSec + lenSec}s`;
+    const fileBase = `mapstudio-step3-${state.orientation}-${startSec}s-to-${startSec + lenSec}s`;
 
     try {
       let doneMp4 = false;
@@ -645,7 +831,7 @@
           output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
           error: () => { failed = true; }
         });
-        encoder.configure({ codec: 'avc1.420028', width: outW, height: outH, bitrate: 6_000_000, framerate: fps });
+        encoder.configure({ codec: 'avc1.420028', width: outW, height: outH, bitrate: 6_500_000, framerate: fps });
 
         const frameUs = Math.round(1_000_000 / fps);
         for (let i = 0; i <= totalFrames && !failed; i++) {
@@ -679,7 +865,7 @@
       if (!doneMp4) {
         const mime = MediaRecorder.isTypeSupported('video/mp4') ? 'video/mp4' : 'video/webm';
         const ext = mime.includes('mp4') ? 'mp4' : 'webm';
-        const rec = new MediaRecorder(comp.captureStream(fps), { mimeType: mime, videoBitsPerSecond: 6_000_000 });
+        const rec = new MediaRecorder(comp.captureStream(fps), { mimeType: mime, videoBitsPerSecond: 6_500_000 });
         const parts = [];
         rec.ondataavailable = (e) => { if (e.data?.size) parts.push(e.data); };
         rec.start(100);
@@ -753,6 +939,44 @@
     setTimeout(() => { map.resize(); resizeOverlay(); if (state.routeTable) renderAt(progress, true); }, 60);
   });
 
+  $('cam-follow').addEventListener('click', () => {
+    state.cameraMode = 'follow';
+    $('cam-follow').classList.add('active');
+    $('cam-north').classList.remove('active');
+  });
+  $('cam-north').addEventListener('click', () => {
+    state.cameraMode = 'north';
+    $('cam-north').classList.add('active');
+    $('cam-follow').classList.remove('active');
+    if (state.routeTable && !playing) renderAt(progress, true);
+  });
+  $('opt-compass').addEventListener('change', (e) => {
+    state.showCompass = e.target.checked;
+    if (state.routeTable && !playing) renderAt(progress, true);
+  });
+
+  $('board-green').addEventListener('click', () => {
+    state.boardStyle = 'green';
+    $('board-green').classList.add('active');
+    $('board-yellow').classList.remove('active');
+    $('board-pill').classList.remove('active');
+    if (state.routeTable && !playing) renderAt(progress, true);
+  });
+  $('board-yellow').addEventListener('click', () => {
+    state.boardStyle = 'yellow';
+    $('board-yellow').classList.add('active');
+    $('board-green').classList.remove('active');
+    $('board-pill').classList.remove('active');
+    if (state.routeTable && !playing) renderAt(progress, true);
+  });
+  $('board-pill').addEventListener('click', () => {
+    state.boardStyle = 'pill';
+    $('board-pill').classList.add('active');
+    $('board-green').classList.remove('active');
+    $('board-yellow').classList.remove('active');
+    if (state.routeTable && !playing) renderAt(progress, true);
+  });
+
   $('opt-dyn-zoom').addEventListener('change', (e) => { state.dynamicZoom = e.target.checked; });
   $('opt-zoom').addEventListener('input', (e) => {
     state.zoom = Number(e.target.value);
@@ -770,11 +994,30 @@
     updateExportButtonLabel();
   });
 
+  $('btn-add-stop').addEventListener('click', () => {
+    const total = state.routeTable ? state.routeTable.totalKm : 27;
+    const km = Number(Math.min(total - 0.5, Math.max(1, (state.stops.length + 1) * (total / 4))).toFixed(1));
+    state.stops.push({ id: `s_${Date.now()}`, name: `स्टॉप ${state.stops.length + 1}`, km });
+    renderStopsList();
+  });
+
   $('btn-add-clip').addEventListener('click', () => {
     const total = state.routeTable ? state.routeTable.totalKm : 27;
     const sKm = Number(Math.max(0, total * 0.2).toFixed(1));
     const eKm = Number(Math.min(total, sKm + 3).toFixed(1));
-    state.clips.push({ id: `c_${Date.now()}`, startKm: sKm, endKm: eKm, label: 'Road Clip', type: null, url: null, imgEl: null, videoEl: null });
+    state.clips.push({
+      id: `c_${Date.now()}`,
+      startKm: sKm,
+      endKm: eKm,
+      label: 'Road Clip',
+      position: 'center',
+      sizePct: 80,
+      pipCorner: 'br',
+      type: null,
+      url: null,
+      imgEl: null,
+      videoEl: null
+    });
     renderClipsList();
   });
 

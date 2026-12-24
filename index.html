@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MapStudio — Dynamic Zoom & In-Video Clip (No API Key)</title>
+  <title>MapStudio Step 3 — North-Up, Stops, PiP & Clip Positioning</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&family=Noto+Sans+Devanagari:wght@600;700;800&display=swap" rel="stylesheet" />
@@ -14,8 +14,8 @@
   <div class="app-shell">
     <aside class="panel">
       <div class="brand">
-        <span class="badge">NO API KEY • IN-VIDEO RENDER</span>
-        <h1>MapStudio Car + Zoom</h1>
+        <span class="badge">STEP 3 • NO API KEY • FULL IN-VIDEO EDIT</span>
+        <h1>MapStudio Pro Controls</h1>
       </div>
 
       <!-- 1. Locations -->
@@ -37,28 +37,37 @@
         <input id="end-name" type="text" value="गुजर ताल, जौनपुर" placeholder="End नाम..." />
       </div>
 
-      <!-- 2. Video Orientation -->
+      <!-- 2. Orientation & Camera Mode -->
       <div class="card">
         <label class="label">Video Orientation</label>
         <div class="seg">
           <button id="ori-vertical" class="seg-btn active">📱 Vertical (9:16)</button>
           <button id="ori-horizontal" class="seg-btn">🖥️ Horizontal (16:9)</button>
         </div>
+        <label class="label" style="margin-top:4px;">Camera Mode (दिशा)</label>
+        <div class="seg">
+          <button id="cam-follow" class="seg-btn active">🚁 Drone Follow</button>
+          <button id="cam-north" class="seg-btn">🧭 North-Up (Fixed)</button>
+        </div>
+        <label class="check-row" style="margin-top:2px;">
+          <input id="opt-compass" type="checkbox" checked />
+          <span>हल्का N-E-S-W कंपास दिखाएँ</span>
+        </label>
       </div>
 
-      <!-- 3. Dynamic Zoom-In & Speed -->
+      <!-- 3. Dynamic Zoom-In, Tilt up to 75°, Speed -->
       <div class="card">
         <label class="check-row">
           <input id="opt-dyn-zoom" type="checkbox" checked />
-          <span>🚁 Dynamic Zoom-In (मोड़/रेंज पर अपने-आप ज़ूम)</span>
+          <span>Dynamic Zoom-In (मोड़/रेंज पर अपने-आप ज़ूम)</span>
         </label>
         <label class="slider-row">
           <span>Base Zoom: <strong id="val-zoom">14.2</strong></span>
           <input id="opt-zoom" type="range" min="11" max="16.5" step="0.2" value="14.2" />
         </label>
         <label class="slider-row">
-          <span>Tilt (3D झुकाव): <strong id="val-tilt">48°</strong></span>
-          <input id="opt-tilt" type="range" min="0" max="60" step="5" value="48" />
+          <span>Tilt (3D झुकाव 0°–75°): <strong id="val-tilt">55°</strong></span>
+          <input id="opt-tilt" type="range" min="0" max="75" step="5" value="55" />
         </label>
         <label class="slider-row">
           <span>Total Route Duration: <strong id="val-duration">24s</strong></span>
@@ -66,32 +75,46 @@
         </label>
       </div>
 
-      <!-- 4. In-Video Real Clip / Photo Range (Renders INSIDE MP4, NO external tab!) -->
+      <!-- 4. Stops (Perspective Posters: far small -> near big -> passed small) -->
       <div class="card">
         <div class="row-between">
-          <label class="label">In-Video Road Clip / Photo</label>
-          <button id="btn-add-clip" class="btn-chip">+ रेंज जोड़ें</button>
+          <label class="label">Stops (दूर से बड़ा होने वाला बोर्ड)</label>
+          <button id="btn-add-stop" class="btn-chip">+ स्टॉप</button>
         </div>
-        <small class="hint">बाहर कोई लिंक नहीं खुलेगा — यहाँ जोड़ी हुई रोड फोटो/वीडियो सीधे वीडियो के अंदर चलेगी और MP4 में एक्सपोर्ट होगी।</small>
+        <div class="seg three">
+          <button id="board-green" class="seg-btn active">Green</button>
+          <button id="board-yellow" class="seg-btn">Yellow</button>
+          <button id="board-pill" class="seg-btn">Pill</button>
+        </div>
+        <div id="stops-list" class="clips-list"></div>
+      </div>
+
+      <!-- 5. In-Video Road Clip / Photo + Position, Size & PiP Swap -->
+      <div class="card">
+        <div class="row-between">
+          <label class="label">In-Video Clips / Photos</label>
+          <button id="btn-add-clip" class="btn-chip">+ क्लिप रेंज</button>
+        </div>
+        <small class="hint">हर क्लिप की पोजीशन, साइज और PiP (मैप कोने में छोटा) अलग-अलग सेट करें।</small>
         <div id="clips-list" class="clips-list"></div>
       </div>
 
-      <!-- 5. Partial Export Control -->
+      <!-- 6. Partial Export Control -->
       <div class="card">
-        <label class="label">Export Control (कितना हिस्सा एक्सपोर्ट हो)</label>
+        <label class="label">Export Control (MP4)</label>
         <div class="grid-2">
           <label class="mini-label">Start (sec)
             <input id="exp-start" type="number" min="0" max="89" step="1" value="0" />
           </label>
           <label class="mini-label">Length (sec)
-            <input id="exp-length" type="number" min="2" max="60" step="1" value="10" />
+            <input id="exp-length" type="number" min="2" max="90" step="1" value="10" />
           </label>
         </div>
         <button id="btn-export" class="btn-export" disabled>⬇ Export MP4 (0s → 10s)</button>
         <small id="exp-status" class="hint">पहले Route बनाएँ, फिर जितना हिस्सा चाहिए उतना एक्सपोर्ट करें।</small>
       </div>
 
-      <!-- 6. Playback -->
+      <!-- 7. Playback -->
       <button id="btn-build" class="btn-primary">🚗 Route बनाएँ & Play करें</button>
       <div class="row">
         <button id="btn-play" class="btn-secondary" disabled>❚❚ Pause</button>
