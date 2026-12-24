@@ -5,22 +5,26 @@
     start: { lat: 25.74944, lng: 82.68494, name: 'जौनपुर शाही पुल' },
     end: { lat: 25.96654, lng: 82.65333, name: 'गुजर ताल, जौनपुर' },
     pickTarget: 'start',
+    vehicle: 'car',            // 'car' | 'santa' | 'runner' | 'bus' | 'cycle' | 'custom'
+    santaOnCar: false,         // sit Santa on top of the SUV
+    customVehImg: null,
     orientation: 'vertical',
     cameraMode: 'follow',      // 'follow' | 'north'
     showCompass: true,         // active ONLY in North-Up
-    showTopBar: true,          // Top Start->End Distance Progress Bar with mini car
+    showTopBar: true,          // Top road-style distance bar with speedometer & pins
     dynamicZoom: true,
     zoom: 14.2,
     tilt: 50,                  // 0 - 70°
-    carSize: 0.9,              // 0.6 - 2.0
+    carSize: 1.0,              // 0.6 - 2.2
     durationSec: 24,
     slowStart: true,
-    pickupSec: 1.5,            // 0 - 4s gradual acceleration
-    turnSlow: true,            // gentle slowdown on bends & smooth braking at end
+    pickupSec: 1.5,
+    turnSlow: true,
     endHoldSec: 0,
+    exportFps: 30,             // 30 | 60
     expStartSec: 0,
     expLengthSec: 10,
-    stops: [],                 // { id, name, km, color, confetti }
+    stops: [],                 // { id, name, km, color, confetti, action: 'pass'|'slow'|'halt' }
     clips: [],                 // { id, startKm, endKm, label, position, xPct, yPct, sizePct, pipCorner, type, url, mediaDurSec, imgEl, videoEl }
     routeTable: null
   };
@@ -37,13 +41,14 @@
   let smoothAngle = 0;
   let smoothBearing = 0;
   let smoothZoom = state.zoom;
+  let curSpeedFactor = 1.0;
+  let wheelSteer = 0;
+  let animPhase = 0;
 
-  // Confetti particle bursts per stop (deterministic using elapsedSec so export matches preview!)
   const CONFETTI_COLORS = ['#facc15', '#22c55e', '#00e5ff', '#f97316', '#ec4899', '#ffffff'];
-  let stopPassTimes = {}; // stopId -> sec when car passed stop
+  let stopPassTimes = {};
 
-  // Preview Dragging state for active clip card
-  let lastClipRect = null; // { clip, cx, cy, cw, ch }
+  let lastClipRect = null;
   let isDraggingClip = false;
   let dragOffsetX = 0;
   let dragOffsetY = 0;
@@ -119,15 +124,14 @@
       const b1 = bearingDeg(coords[i - step][0], coords[i - step][1], coords[i][0], coords[i][1]);
       const b2 = bearingDeg(coords[i][0], coords[i][1], coords[i + step][0], coords[i + step][1]);
       const diff = angleDiff(b1, b2);
-      if (diff >= 28) turns.push({ km: cumKm[i], sev: Math.min(1, (diff - 28) / 55) });
+      if (diff >= 24) turns.push({ km: cumKm[i], sev: Math.min(1, (diff - 24) / 60) });
     }
     return { coords, cumKm, bearings, totalKm, turns };
   }
 
-  // Precomputed speed profile: maps normalized time (0..1) -> normalized distance (0..1)
-  // Handles Slow Start Pickup + Turn Slowdown + Smooth Destination Braking!
+  // Realistic speed curve: Slow Start + Turn Slowdown + Stop Slow/Halt + End Braking
   function buildSpeedCurve(table) {
-    const N = 240;
+    const N = 260;
     const weights = new Float64Array(N + 1);
     const pickupFrac = state.slowStart ? Math.min(0.28, state.pickupSec / Math.max(1, state.durationSec)) : 0;
 
@@ -135,31 +139,43 @@
       const u = i / N;
       let spd = 1.0;
 
-      // 1. Slow Start Pickup
       if (pickupFrac > 0.01 && u < pickupFrac) {
         const p = u / pickupFrac;
-        spd *= 0.25 + 0.75 * (0.5 - 0.5 * Math.cos(p * Math.PI));
+        spd *= 0.22 + 0.78 * (0.5 - 0.5 * Math.cos(p * Math.PI));
       }
 
-      // 2. Smooth Destination Braking (last 10% of trip)
       if (state.turnSlow && u > 0.90) {
         const p = (1 - u) / 0.10;
-        spd *= 0.22 + 0.78 * Math.sin(p * (Math.PI / 2));
+        spd *= 0.18 + 0.82 * Math.sin(p * (Math.PI / 2));
       }
 
-      // 3. Turn Slowdown around bends
       if (state.turnSlow && table && table.turns.length) {
         const approxKm = u * table.totalKm;
         for (const t of table.turns) {
           const d = Math.abs(approxKm - t.km);
-          if (d < 0.65) {
-            const bell = 0.5 - 0.5 * Math.cos((1 - d / 0.65) * Math.PI);
-            spd *= Math.max(0.48, 1 - bell * (0.28 + 0.24 * t.sev));
+          if (d < 0.7) {
+            const bell = 0.5 - 0.5 * Math.cos((1 - d / 0.7) * Math.PI);
+            spd *= Math.max(0.36, 1 - bell * (0.30 + 0.34 * t.sev));
             break;
           }
         }
       }
-      weights[i] = Math.max(0.18, spd);
+
+      // Per-stop Slow / Halt
+      if (table && state.stops.length) {
+        const approxKm = u * table.totalKm;
+        for (const st of state.stops) {
+          if (st.action === 'slow' || st.action === 'halt') {
+            const d = Math.abs(approxKm - st.km);
+            const zone = st.action === 'halt' ? 0.55 : 0.75;
+            if (d < zone) {
+              const bell = 0.5 - 0.5 * Math.cos((1 - d / zone) * Math.PI);
+              spd *= st.action === 'halt' ? Math.max(0.10, 1 - bell * 0.90) : Math.max(0.40, 1 - bell * 0.60);
+            }
+          }
+        }
+      }
+      weights[i] = Math.max(0.08, spd);
     }
 
     const cum = new Float64Array(N + 1);
@@ -167,19 +183,22 @@
     for (let i = 1; i <= N; i++) cum[i] = cum[i - 1] + (weights[i - 1] + weights[i]) * 0.5;
     const sum = cum[N] || 1;
     for (let i = 0; i <= N; i++) cum[i] /= sum;
-    return cum;
+    return { cum, weights };
   }
 
-  function mapTimeToDistFrac(u) {
-    if (!state.routeTable || !state.routeTable.speedCum) return Math.min(1, Math.max(0, u));
-    const arr = state.routeTable.speedCum;
-    const n = arr.length - 1;
+  function mapTimeToDistAndSpeed(u) {
+    if (!state.routeTable || !state.routeTable.speedProfile) return { distFrac: Math.min(1, Math.max(0, u)), speedFactor: 1.0 };
+    const { cum, weights } = state.routeTable.speedProfile;
+    const n = cum.length - 1;
     const clamped = Math.min(1, Math.max(0, u));
     const f = clamped * n;
     const lo = Math.floor(f);
     const hi = Math.min(n, lo + 1);
     const t = f - lo;
-    return arr[lo] + (arr[hi] - arr[lo]) * t;
+    return {
+      distFrac: cum[lo] + (cum[hi] - cum[lo]) * t,
+      speedFactor: weights[lo] + (weights[hi] - weights[lo]) * t
+    };
   }
 
   function sampleAt(table, km) {
@@ -204,7 +223,7 @@
   }
 
   function getLookAheadBearing(table, km) {
-    const lookKm = Math.min(0.45, Math.max(0.15, table.totalKm * 0.025));
+    const lookKm = Math.min(0.55, Math.max(0.20, table.totalKm * 0.03));
     const pNow = sampleAt(table, km);
     const pFar = sampleAt(table, Math.min(table.totalKm, km + lookKm));
     if (haversineKm(pNow.lat, pNow.lng, pFar.lat, pFar.lng) < 0.01) return pNow.bearing;
@@ -241,7 +260,7 @@
     const len = Math.max(2, Math.min(total - s, Number($('exp-length').value) || 10));
     state.expStartSec = s;
     state.expLengthSec = len;
-    $('btn-export').textContent = `⬇ Export MP4 (${s}s → ${Math.round((s + len) * 10) / 10}s)`;
+    $('btn-export').textContent = `⬇ Export MP4 (${s}s → ${Math.round((s + len) * 10) / 10}s • ${state.exportFps}fps)`;
   }
 
   function resizeOverlay() {
@@ -378,21 +397,34 @@
             <option value="pill" ${st.color === 'pill' ? 'selected' : ''}>Pill</option>
           </select>
         </div>
-        <label class="check-row" style="font-size:10.5px;">
-          <input type="checkbox" class="st-confetti" ${st.confetti ? 'checked' : ''} />
-          <span>🎉 इस स्टॉप पर Confetti फूटे</span>
-        </label>
+        <div class="grid-2" style="align-items:center;">
+          <label class="check-row" style="font-size:10.5px;">
+            <input type="checkbox" class="st-confetti" ${st.confetti ? 'checked' : ''} />
+            <span>🎉 Confetti</span>
+          </label>
+          <select class="st-action" title="स्टॉप पर स्पीड">
+            <option value="pass" ${st.action === 'pass' ? 'selected' : ''}>Normal Pass</option>
+            <option value="slow" ${st.action === 'slow' ? 'selected' : ''}>Slow Down</option>
+            <option value="halt" ${st.action === 'halt' ? 'selected' : ''}>Near Halt</option>
+          </select>
+        </div>
       `;
       div.querySelector('.btn-x').addEventListener('click', () => {
         state.stops.splice(idx, 1);
+        refreshSpeedProfile();
         renderStopsList();
       });
       div.querySelector('.st-name').addEventListener('input', (e) => { st.name = e.target.value; });
       div.querySelector('.st-km').addEventListener('input', (e) => {
         st.km = Math.max(0.1, Math.min(maxKm, parseFloat(e.target.value) || 0.5));
+        refreshSpeedProfile();
       });
       div.querySelector('.st-color').addEventListener('change', (e) => { st.color = e.target.value; });
       div.querySelector('.st-confetti').addEventListener('change', (e) => { st.confetti = e.target.checked; });
+      div.querySelector('.st-action').addEventListener('change', (e) => {
+        st.action = e.target.value;
+        refreshSpeedProfile();
+      });
       list.appendChild(div);
     });
   }
@@ -535,55 +567,99 @@
     return target;
   }
 
-  // Top Distance Progress Bar: Start Pin ---- [mini car] ----> End Pin + Covered / Total km
-  function drawTopDistanceBar(c, w, curKm, totalKm, driveFrac) {
+  // Draw teardrop Map Pin icon
+  function drawMapPin(c, x, y, fillColor) {
+    c.save();
+    c.translate(x, y);
+    c.fillStyle = fillColor;
+    c.strokeStyle = '#ffffff';
+    c.lineWidth = 1.2;
+    c.beginPath();
+    c.moveTo(0, 0);
+    c.bezierCurveTo(-7, -8, -7, -15, 0, -15);
+    c.bezierCurveTo(7, -15, 7, -8, 0, 0);
+    c.fill(); c.stroke();
+    c.fillStyle = '#0f172a';
+    c.beginPath(); c.arc(0, -9.5, 2.3, 0, Math.PI * 2); c.fill();
+    c.restore();
+  }
+
+  // Top Road-Style Dashboard with Map Pins, Mini Moving Car, Rounded KM & Animated Speedometer Dial!
+  function drawTopDistanceBar(c, w, curKm, totalKm, driveFrac, spdFactor) {
     if (!state.showTopBar) return;
-    const padX = 14;
-    const barW = Math.min(w - padX * 2, 360);
+    const padX = 12;
+    const barW = Math.min(w - padX * 2, 380);
     const x = (w - barW) / 2;
-    const y = 10;
-    const h = 38;
+    const y = 8;
+    const h = 44;
 
     c.save();
-    c.fillStyle = 'rgba(8, 13, 22, 0.80)';
-    c.strokeStyle = 'rgba(255, 255, 255, 0.16)';
-    c.lineWidth = 1;
-    c.beginPath(); c.roundRect(x, y, barW, h, 10); c.fill(); c.stroke();
+    c.fillStyle = 'rgba(7, 11, 20, 0.86)';
+    c.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+    c.lineWidth = 1.1;
+    c.beginPath(); c.roundRect(x, y, barW, h, 11); c.fill(); c.stroke();
 
-    const lineX1 = x + 22;
+    // Left Mini Speedometer Dial (animates needle with speedFactor!)
+    const dialX = x + 22;
+    const dialY = y + 25;
+    c.strokeStyle = 'rgba(255,255,255,0.28)';
+    c.lineWidth = 2.2;
+    c.beginPath(); c.arc(dialX, dialY, 10, Math.PI * 0.85, Math.PI * 2.15); c.stroke();
+    const nAng = Math.PI * 0.85 + Math.min(1, Math.max(0.05, spdFactor)) * (Math.PI * 1.3);
+    c.strokeStyle = spdFactor < 0.55 ? '#ef4444' : '#4ade80';
+    c.lineWidth = 2;
+    c.beginPath(); c.moveTo(dialX, dialY); c.lineTo(dialX + Math.cos(nAng) * 8.5, dialY + Math.sin(nAng) * 8.5); c.stroke();
+    c.fillStyle = '#fff';
+    c.beginPath(); c.arc(dialX, dialY, 2, 0, Math.PI * 2); c.fill();
+
+    // Road-style track from Start Pin -> End Pin
+    const lineX1 = x + 48;
     const lineX2 = x + barW - 22;
-    const lineY = y + 25;
+    const lineY = y + 28;
 
-    // Distance text centered above track
-    c.font = '800 11.5px Inter, sans-serif';
-    c.fillStyle = '#4ade80';
-    c.textAlign = 'center';
-    c.textBaseline = 'middle';
-    c.fillText(`${curKm.toFixed(1)} / ${totalKm.toFixed(1)} km`, w / 2, y + 11.5);
-
-    // Track background
-    c.strokeStyle = 'rgba(255,255,255,0.22)';
-    c.lineWidth = 3;
+    // Dark asphalt road bar
+    c.strokeStyle = '#334155';
+    c.lineWidth = 8;
     c.lineCap = 'round';
     c.beginPath(); c.moveTo(lineX1, lineY); c.lineTo(lineX2, lineY); c.stroke();
 
-    // Active green progress line
+    // White dashed center lane
+    c.strokeStyle = 'rgba(248,250,252,0.75)';
+    c.lineWidth = 1.2;
+    c.setLineDash([4, 4]);
+    c.beginPath(); c.moveTo(lineX1, lineY); c.lineTo(lineX2, lineY); c.stroke();
+    c.setLineDash([]);
+
+    // Active green progress road
     const carX = lineX1 + (lineX2 - lineX1) * Math.min(1, Math.max(0, driveFrac));
     c.strokeStyle = '#22c55e';
-    c.lineWidth = 3;
+    c.lineWidth = 5;
     c.beginPath(); c.moveTo(lineX1, lineY); c.lineTo(carX, lineY); c.stroke();
 
-    // Start & End pins
-    c.fillStyle = '#22c55e';
-    c.beginPath(); c.arc(lineX1, lineY, 4.5, 0, Math.PI * 2); c.fill();
-    c.fillStyle = '#ef4444';
-    c.beginPath(); c.arc(lineX2, lineY, 4.5, 0, Math.PI * 2); c.fill();
+    // Proper teardrop Map Pins
+    drawMapPin(c, lineX1, lineY + 1, '#22c55e');
+    drawMapPin(c, lineX2, lineY + 1, '#ef4444');
 
-    // Mini car icon moving along top line
-    c.fillStyle = '#ffffff';
-    c.strokeStyle = '#0f172a';
-    c.lineWidth = 1;
-    c.beginPath(); c.roundRect(carX - 7, lineY - 4.5, 14, 9, 3); c.fill(); c.stroke();
+    // Rounded KM (NO decimals!) above moving mini car
+    const curRound = Math.round(curKm);
+    const totRound = Math.ceil(totalKm);
+    c.font = '800 11px Inter, sans-serif';
+    c.fillStyle = '#4ade80';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText(`${curRound} / ${totRound} km`, (lineX1 + lineX2) / 2, y + 11.5);
+
+    // Side-profile mini car moving along top road
+    c.save();
+    c.translate(carX, lineY - 2);
+    c.fillStyle = '#f8fafc';
+    c.beginPath(); c.roundRect(-8, -4.5, 16, 6.5, 2.5); c.fill();
+    c.fillStyle = '#0f172a';
+    c.beginPath(); c.roundRect(-4.5, -7.5, 9, 3.8, 1.5); c.fill();
+    c.fillStyle = '#1e293b';
+    c.beginPath(); c.arc(-4.5, 2.2, 2.2, 0, Math.PI * 2); c.arc(4.5, 2.2, 2.2, 0, Math.PI * 2); c.fill();
+    c.restore();
+
     c.restore();
   }
 
@@ -597,7 +673,7 @@
     c.shadowColor = 'rgba(0,0,0,0.85)';
     c.shadowBlur = 6;
     c.fillStyle = 'rgba(248, 250, 252, 0.46)';
-    c.fillText('N', w / 2, state.showTopBar ? 62 : pad + 6);
+    c.fillText('N', w / 2, state.showTopBar ? 68 : pad + 6);
     c.fillText('S', w / 2, h - pad - 12);
     c.fillText('W', pad + 6, h / 2);
     c.fillText('E', w - pad - 6, h / 2);
@@ -610,23 +686,19 @@
     const t = ageSec / dur;
     const alpha = 1 - t * t;
     const count = 34;
-
     c.save();
     c.globalAlpha = Math.max(0, alpha);
     for (let i = 0; i < count; i++) {
-      // Deterministic pseudo-random angle & speed so preview and export match identically
       const seed = (i + 1) * 137.508;
       const angle = (seed % 360) * (Math.PI / 180);
       const speed = 55 + ((i * 29) % 85);
       const px = cx + Math.cos(angle) * speed * t;
       const py = cy + Math.sin(angle) * speed * t - 42 * t + 95 * t * t;
       const rot = seed + ageSec * (i % 2 === 0 ? 7 : -7);
-      const col = CONFETTI_COLORS[i % CONFETTI_COLORS.length];
-
       c.save();
       c.translate(px, py);
       c.rotate(rot);
-      c.fillStyle = col;
+      c.fillStyle = CONFETTI_COLORS[i % CONFETTI_COLORS.length];
       c.fillRect(-4, -2.2, 8, 4.4);
       c.restore();
     }
@@ -634,11 +706,11 @@
   }
 
   function getBoardPalette(color) {
-    if (color === 'yellow') return { bg: '#facc15', border: '#111827', text: '#090d16', pole: true };
-    if (color === 'blue') return { bg: '#1d4ed8', border: '#f8fafc', text: '#ffffff', pole: true };
-    if (color === 'red') return { bg: '#b91c1c', border: '#f8fafc', text: '#ffffff', pole: true };
-    if (color === 'pill') return { bg: 'rgba(9,13,22,0.9)', border: '#22c55e', text: '#ffffff', pole: false };
-    return { bg: '#166534', border: '#f8fafc', text: '#ffffff', pole: true };
+    if (color === 'yellow') return { bg: '#facc15', border: '#111827', text: '#090d16', pole: true, dot: '#facc15' };
+    if (color === 'blue') return { bg: '#1d4ed8', border: '#f8fafc', text: '#ffffff', pole: true, dot: '#3b82f6' };
+    if (color === 'red') return { bg: '#b91c1c', border: '#f8fafc', text: '#ffffff', pole: true, dot: '#ef4444' };
+    if (color === 'pill') return { bg: 'rgba(9,13,22,0.9)', border: '#22c55e', text: '#ffffff', pole: false, dot: '#22c55e' };
+    return { bg: '#166534', border: '#f8fafc', text: '#ffffff', pole: true, dot: '#22c55e' };
   }
 
   function drawStopBoardFixed(c, w, h, x, y, name, color, distKm, isPassed) {
@@ -693,9 +765,121 @@
     return { cx, cy, cw, ch };
   }
 
-  function drawCarSprite(c, x, y, ang, scale = 1) {
+  // ---- Built-in Animated Moving Objects (Top-Down, facing UP ↑) ----
+  function drawSantaIcon(c, phase) {
+    const legSwing = Math.sin(phase * 2.2) * 5;
+    // Shadow
+    c.fillStyle = 'rgba(0,0,0,0.42)';
+    c.beginPath(); c.ellipse(0, 4, 14, 16, 0, 0, Math.PI * 2); c.fill();
+    // Boots (animated running legs!)
+    c.fillStyle = '#111827';
+    c.beginPath(); c.ellipse(-6, 5 + legSwing, 4, 6, 0, 0, Math.PI * 2); c.fill();
+    c.beginPath(); c.ellipse(6, 5 - legSwing, 4, 6, 0, 0, Math.PI * 2); c.fill();
+    // Red coat shoulders + white fur trim
+    c.fillStyle = '#dc2626';
+    c.strokeStyle = '#ffffff';
+    c.lineWidth = 2;
+    c.beginPath(); c.ellipse(0, 0, 14, 10, 0, 0, Math.PI * 2); c.fill(); c.stroke();
+    // Gift sack on back
+    c.fillStyle = '#92400e';
+    c.strokeStyle = '#facc15';
+    c.lineWidth = 1.2;
+    c.beginPath(); c.ellipse(0, 9, 9, 6.5, 0, 0, Math.PI * 2); c.fill(); c.stroke();
+    // Santa Hat pointing back with white pom-pom
+    c.fillStyle = '#ef4444';
+    c.beginPath();
+    c.moveTo(-7, -3); c.lineTo(7, -3); c.lineTo(2, 12); c.closePath(); c.fill();
+    c.fillStyle = '#ffffff';
+    c.beginPath(); c.arc(2, 13, 3.2, 0, Math.PI * 2); c.fill();
+    // White fluffy beard sticking slightly forward
+    c.fillStyle = '#ffffff';
+    c.beginPath(); c.arc(0, -10, 6, 0, Math.PI * 2); c.fill();
+    // Hat rim
+    c.fillStyle = '#f8fafc';
+    c.beginPath(); c.roundRect(-8, -7, 16, 4.5, 2.5); c.fill();
+  }
+
+  function drawRunnerIcon(c, phase) {
+    const leg = Math.sin(phase * 2.6) * 6.5;
+    const arm = -Math.sin(phase * 2.6) * 5;
+    c.fillStyle = 'rgba(0,0,0,0.4)';
+    c.beginPath(); c.ellipse(0, 4, 11, 13, 0, 0, Math.PI * 2); c.fill();
+    // Shoes
+    c.fillStyle = '#0f172a';
+    c.beginPath(); c.ellipse(-4.5, 4 + leg, 3.2, 5.5, 0, 0, Math.PI * 2); c.fill();
+    c.beginPath(); c.ellipse(4.5, 4 - leg, 3.2, 5.5, 0, 0, Math.PI * 2); c.fill();
+    // Arms
+    c.fillStyle = '#f59e0b';
+    c.beginPath(); c.roundRect(-11.5, -6 + arm * 0.5, 4, 10, 2); c.fill();
+    c.beginPath(); c.roundRect(7.5, -6 - arm * 0.5, 4, 10, 2); c.fill();
+    // Torso
+    c.fillStyle = '#2563eb';
+    c.strokeStyle = '#ffffff';
+    c.lineWidth = 1.5;
+    c.beginPath(); c.ellipse(0, -1, 9, 7, 0, 0, Math.PI * 2); c.fill(); c.stroke();
+    // Head
+    c.fillStyle = '#fde68a';
+    c.beginPath(); c.arc(0, -7, 5, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#1e293b';
+    c.beginPath(); c.arc(0, -6.2, 4.6, 0, Math.PI, false); c.fill();
+  }
+
+  function drawBusIcon(c, braking) {
+    c.fillStyle = 'rgba(0,0,0,0.48)';
+    c.beginPath(); c.roundRect(-14, -30, 28, 60, 7); c.fill();
+    // Wheels
+    c.fillStyle = '#0f172a';
+    c.fillRect(-14.5, -22, 3, 9); c.fillRect(11.5, -22, 3, 9);
+    c.fillRect(-14.5, 13, 3, 9); c.fillRect(11.5, 13, 3, 9);
+    // Body
+    c.fillStyle = '#f59e0b';
+    c.strokeStyle = '#1e293b';
+    c.lineWidth = 1.5;
+    c.beginPath(); c.roundRect(-12, -31, 24, 62, 5); c.fill(); c.stroke();
+    // Roof AC unit
+    c.fillStyle = '#fef3c7';
+    c.beginPath(); c.roundRect(-8, -14, 16, 28, 3); c.fill();
+    // Windshield
+    c.fillStyle = '#0f172a';
+    c.beginPath(); c.roundRect(-10, -29, 20, 8, 2); c.fill();
+    // Headlights
+    c.fillStyle = '#fef08a';
+    c.fillRect(-9.5, -31.5, 5, 2.2); c.fillRect(4.5, -31.5, 5, 2.2);
+    // Brake lights
+    if (braking) {
+      c.save();
+      c.shadowColor = '#ef4444'; c.shadowBlur = 12;
+      c.fillStyle = '#ff2222';
+      c.fillRect(-9.5, 29.5, 5.5, 3); c.fillRect(4, 29.5, 5.5, 3);
+      c.restore();
+    }
+  }
+
+  function drawCycleIcon(c, phase) {
+    const pedal = Math.sin(phase * 3.0) * 3;
+    c.fillStyle = 'rgba(0,0,0,0.38)';
+    c.beginPath(); c.ellipse(0, 2, 7, 16, 0, 0, Math.PI * 2); c.fill();
+    // Wheels
+    c.fillStyle = '#0f172a';
+    c.beginPath(); c.roundRect(-2.2, -16, 4.4, 9, 2); c.fill();
+    c.beginPath(); c.roundRect(-2.2, 7, 4.4, 9, 2); c.fill();
+    // Handlebars
+    c.strokeStyle = '#cbd5e1';
+    c.lineWidth = 2.4;
+    c.beginPath(); c.moveTo(-10, -8); c.lineTo(10, -8); c.stroke();
+    // Rider legs & torso
+    c.fillStyle = '#10b981';
+    c.beginPath(); c.ellipse(0, 1 + pedal * 0.3, 6.5, 7, 0, 0, Math.PI * 2); c.fill();
+    // Helmet
+    c.fillStyle = '#f97316';
+    c.strokeStyle = '#fff';
+    c.lineWidth = 1.2;
+    c.beginPath(); c.arc(0, -3, 4.5, 0, Math.PI * 2); c.fill(); c.stroke();
+  }
+
+  function drawVehicleSprite(c, x, y, ang, scale = 1, braking = false) {
     const tiltRatio = Math.max(0, Math.min(1, state.tilt / 70));
-    const squashY = 1 - tiltRatio * 0.24;
+    const squashY = 1 - tiltRatio * 0.22;
     const s = scale * state.carSize;
 
     c.save();
@@ -703,23 +887,93 @@
     c.rotate(ang);
     c.scale(s, s * squashY);
 
+    if (state.vehicle === 'custom' && state.customVehImg) {
+      const im = state.customVehImg;
+      const maxDim = 44;
+      const sc = maxDim / Math.max(im.naturalWidth || 1, im.naturalHeight || 1);
+      const dw = (im.naturalWidth || 44) * sc;
+      const dh = (im.naturalHeight || 44) * sc;
+      c.drawImage(im, -dw / 2, -dh / 2, dw, dh);
+      c.restore();
+      return;
+    }
+
+    if (state.vehicle === 'santa') {
+      drawSantaIcon(c, animPhase);
+      c.restore();
+      return;
+    }
+    if (state.vehicle === 'runner') {
+      drawRunnerIcon(c, animPhase);
+      c.restore();
+      return;
+    }
+    if (state.vehicle === 'bus') {
+      drawBusIcon(c, braking);
+      c.restore();
+      return;
+    }
+    if (state.vehicle === 'cycle') {
+      drawCycleIcon(c, animPhase);
+      c.restore();
+      return;
+    }
+
+    // Default SUV Car with steering front wheels + glowing brake lights!
     c.fillStyle = 'rgba(0,0,0,0.48)';
     c.beginPath(); c.roundRect(-12, -21 + tiltRatio * 4, 24, 46, 7); c.fill();
 
+    // Rear wheels
+    c.fillStyle = '#0f172a';
+    c.fillRect(-12.5, 9, 3, 8); c.fillRect(9.5, 9, 3, 8);
+
+    // Front steering wheels (rotate slightly on turns!)
+    const steerAng = Math.max(-0.35, Math.min(0.35, wheelSteer * 1.8));
+    [-11, 11].forEach((wx) => {
+      c.save();
+      c.translate(wx, -13);
+      c.rotate(steerAng);
+      c.fillStyle = '#0f172a';
+      c.fillRect(-1.6, -4, 3.2, 8);
+      c.restore();
+    });
+
+    // Body
     c.fillStyle = '#ffffff';
     c.strokeStyle = '#334155';
     c.lineWidth = 1.4;
     c.beginPath(); c.roundRect(-10.5, -22, 21, 44, 6); c.fill(); c.stroke();
 
+    // Windshield
     c.fillStyle = '#0f172a';
     c.beginPath(); c.roundRect(-7.5, -10, 15, 22, 3); c.fill();
 
+    // Roof
     c.fillStyle = '#f1f5f9';
     c.beginPath(); c.roundRect(-6.5, -3, 13, 11, 2); c.fill();
 
+    // Headlights
     c.fillStyle = '#fef08a';
-    c.fillRect(-8, -21.5, 4.5, 2.2);
-    c.fillRect(3.5, -21.5, 4.5, 2.2);
+    c.fillRect(-8, -21.5, 4.5, 2.2); c.fillRect(3.5, -21.5, 4.5, 2.2);
+
+    // Red Brake Lights glow when slowing/turning/halting!
+    if (braking) {
+      c.save();
+      c.shadowColor = '#ef4444'; c.shadowBlur = 12;
+      c.fillStyle = '#ff1f1f';
+      c.fillRect(-8.5, 20.5, 5, 2.8); c.fillRect(3.5, 20.5, 5, 2.8);
+      c.restore();
+    }
+
+    // Optional: Sit Santa on top of the SUV roof!
+    if (state.santaOnCar) {
+      c.save();
+      c.translate(0, 1);
+      c.scale(0.62, 0.62);
+      drawSantaIcon(c, animPhase * 0.6);
+      c.restore();
+    }
+
     c.restore();
   }
 
@@ -740,10 +994,11 @@
     c.restore();
   }
 
-  function drawOverlayOn(c, w, h, mapCanvas, carX, carY, ang, curKm, totalKm, driveFrac, curSec, activeClip, clipLocalSec, clipSlotSec, includeAttribution) {
+  function drawOverlayOn(c, w, h, mapCanvas, carX, carY, ang, curKm, totalKm, driveFrac, spdFactor, curSec, activeClip, clipLocalSec, clipSlotSec, includeAttribution) {
     c.clearRect(0, 0, w, h);
     lastClipRect = null;
 
+    const braking = spdFactor < 0.70;
     const hasMedia = Boolean(activeClip && (activeClip.videoEl || activeClip.imgEl));
     const fadeSec = 0.22;
     let alpha = 0;
@@ -765,10 +1020,8 @@
     const isPipSwap = Boolean(hasMedia && !videoFinished && alpha > 0.02 && activeClip.position === 'pip_full');
 
     if (!isPipSwap) {
-      // 1) Car FIRST so it drives cleanly UNDER stop boards
-      drawCarSprite(c, carX, carY, ang, 1.0);
+      drawVehicleSprite(c, carX, carY, ang, 1.0, braking);
 
-      // 2) Start / End & Road-fixed Stop Boards
       const sPt = map.project([state.start.lng, state.start.lat]);
       const ePt = map.project([state.end.lng, state.end.lat]);
       drawTagFixed(c, w, h, sPt.x, sPt.y - 18, state.start.name, '#22c55e');
@@ -784,9 +1037,7 @@
         if (st.confetti && passed) {
           if (stopPassTimes[st.id] === undefined) stopPassTimes[st.id] = curSec;
           const age = curSec - stopPassTimes[st.id];
-          if (age >= 0 && age <= 1.25) {
-            drawConfettiBurst(c, pt.x, pt.y - 26, age);
-          }
+          if (age >= 0 && age <= 1.25) drawConfettiBurst(c, pt.x, pt.y - 26, age);
         }
       });
     }
@@ -797,13 +1048,13 @@
       const ih = el.videoHeight || el.naturalHeight || el.height;
       if (iw && ih) {
         if (isPipSwap) {
-          // FULL-BLEED PiP background (+2px bleed eliminates any bottom green/yellow strip leak!)
+          // Overshoot full-bleed background so NO bottom thin line ever leaks!
           c.save();
           c.fillStyle = '#070b14';
-          c.fillRect(-2, -2, w + 4, h + 4);
+          c.fillRect(-4, -4, w + 8, h + 8);
           c.globalAlpha = 1;
           const zoomPush = activeClip.type === 'image' ? (1.0 + Math.min(1, clipLocalSec / Math.max(1, clipSlotSec)) * 0.07) : 1.0;
-          const sc = Math.max((w + 4) / iw, (h + 4) / ih) * zoomPush;
+          const sc = Math.max((w + 8) / iw, (h + 8) / ih) * zoomPush;
           const dw = iw * sc, dh = ih * sc;
           c.drawImage(el, (w - dw) / 2, (h - dh) / 2, dw, dh);
 
@@ -813,8 +1064,8 @@
           const pad = 14;
           let px = w - pw - pad, py = h - ph - pad - 24;
           if (activeClip.pipCorner === 'bl') { px = pad; py = h - ph - pad - 24; }
-          else if (activeClip.pipCorner === 'tr') { px = w - pw - pad; py = state.showTopBar ? 58 : pad + 14; }
-          else if (activeClip.pipCorner === 'tl') { px = pad; py = state.showTopBar ? 58 : pad + 14; }
+          else if (activeClip.pipCorner === 'tr') { px = w - pw - pad; py = state.showTopBar ? 62 : pad + 14; }
+          else if (activeClip.pipCorner === 'tl') { px = pad; py = state.showTopBar ? 62 : pad + 14; }
 
           c.shadowColor = 'rgba(0,0,0,0.75)'; c.shadowBlur = 16;
           c.beginPath(); c.roundRect(px, py, pw, ph, 10); c.fillStyle = '#090d16'; c.fill();
@@ -823,7 +1074,22 @@
           c.save();
           c.beginPath(); c.roundRect(px, py, pw, ph, 10); c.clip();
           c.drawImage(mapCanvas, px, py, pw, ph);
-          drawCarSprite(c, px + pw * (carX / w), py + ph * (carY / h), ang, 0.45);
+
+          // Show mini colored dot marker for stops inside PiP map!
+          state.stops.forEach((st) => {
+            const sp = sampleAt(state.routeTable, st.km);
+            const spt = map.project([sp.lng, sp.lat]);
+            const mx = px + pw * (spt.x / w);
+            const my = py + ph * (spt.y / h);
+            if (mx >= px && mx <= px + pw && my >= py && my <= py + ph) {
+              c.fillStyle = getBoardPalette(st.color).dot;
+              c.strokeStyle = '#fff';
+              c.lineWidth = 1;
+              c.beginPath(); c.arc(mx, my, 3.8, 0, Math.PI * 2); c.fill(); c.stroke();
+            }
+          });
+
+          drawVehicleSprite(c, px + pw * (carX / w), py + ph * (carY / h), ang, 0.45, braking);
           c.restore();
 
           c.strokeStyle = '#00e5ff'; c.lineWidth = 2;
@@ -859,7 +1125,6 @@
       }
     }
 
-    // Enable drag cursor hint when a draggable card is visible in preview
     if (!exporting && lastClipRect) {
       canvas.classList.add('draggable');
       $('drag-pill').classList.remove('hidden');
@@ -869,7 +1134,7 @@
     }
 
     drawCompass(c, w, h);
-    drawTopDistanceBar(c, w, curKm, totalKm, driveFrac);
+    drawTopDistanceBar(c, w, curKm, totalKm, driveFrac, spdFactor);
 
     if (includeAttribution) {
       c.save();
@@ -898,7 +1163,7 @@
     return { clip: null, clipLocalSec: 0, clipSlotSec: 0 };
   }
 
-  function renderAtSec(sec, instant = false) {
+  function renderAtSec(sec, instant = false, dtHint = 0.033) {
     const tbl = state.routeTable;
     if (!tbl) return { activeClip: null, clipLocalSec: 0 };
 
@@ -907,10 +1172,12 @@
       ? Math.min(1, (sec - state.durationSec) / state.endHoldSec)
       : 0;
     const timeFrac = Math.min(1, Math.max(0, sec / state.durationSec));
-    const driveFrac = mapTimeToDistFrac(timeFrac);
+    const { distFrac: driveFrac, speedFactor } = mapTimeToDistAndSpeed(timeFrac);
+    curSpeedFactor = isEndHold ? 0 : speedFactor;
+    animPhase += dtHint * (1.2 + curSpeedFactor * 4.5);
+
     const km = driveFrac * tbl.totalKm;
 
-    // Reset stop confetti clock if scrubbed backward
     state.stops.forEach((st) => {
       if (km < st.km && stopPassTimes[st.id] !== undefined) delete stopPassTimes[st.id];
     });
@@ -921,11 +1188,15 @@
       ? { clip: null, clipLocalSec: 0, clipSlotSec: 0 }
       : findActiveClip(km);
 
+    // FPS-independent exponential smoothing eliminates shake at both 30fps and 60fps!
+    const kZoom = 1 - Math.exp(-3.0 * dtHint);
+    const kBear = 1 - Math.exp(-2.2 * dtHint);
+
     const targetZoom = getDynamicZoom(km, activeClip, isEndHold, endHoldFrac);
-    smoothZoom = instant ? targetZoom : smoothZoom + (targetZoom - smoothZoom) * 0.08;
+    smoothZoom = instant ? targetZoom : smoothZoom + (targetZoom - smoothZoom) * kZoom;
 
     const targetBearing = state.cameraMode === 'north' ? 0 : getLookAheadBearing(tbl, km);
-    smoothBearing = instant ? targetBearing : lerpAngle(smoothBearing, targetBearing, 0.045);
+    smoothBearing = instant ? targetBearing : lerpAngle(smoothBearing, targetBearing, kBear);
 
     map.jumpTo({
       center: [s.lng, s.lat],
@@ -960,11 +1231,13 @@
     const rawAng = Math.hypot(pt2.x - pt1.x, pt2.y - pt1.y) > 0.001 ? Math.atan2(pt2.y - pt1.y, pt2.x - pt1.x) + Math.PI / 2 : 0;
     if (instant) {
       smoothAngle = rawAng;
+      wheelSteer = 0;
     } else {
       let diff = rawAng - smoothAngle;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      smoothAngle += diff * 0.22;
+      wheelSteer = wheelSteer * 0.7 + diff * 0.3;
+      smoothAngle += diff * (1 - Math.exp(-8.0 * dtHint));
     }
 
     drawOverlayOn(
@@ -978,6 +1251,7 @@
       km,
       tbl.totalKm,
       driveFrac,
+      curSpeedFactor,
       sec,
       activeClip,
       clipLocalSec,
@@ -994,11 +1268,11 @@
   function loop(ts) {
     if (!playing || exporting) return;
     if (!lastTs) lastTs = ts;
-    const dt = Math.min(0.05, (ts - lastTs) / 1000);
+    const dt = Math.min(0.05, Math.max(0.004, (ts - lastTs) / 1000));
     lastTs = ts;
     const totalSec = getTotalTimelineSec();
     elapsedSec = Math.min(totalSec, elapsedSec + dt);
-    renderAtSec(elapsedSec);
+    renderAtSec(elapsedSec, false, dt);
     if (elapsedSec >= totalSec) {
       playing = false;
       $('btn-play').textContent = '▶ Play';
@@ -1007,7 +1281,6 @@
     rafId = requestAnimationFrame(loop);
   }
 
-  // Interactive Dragging directly on Preview Canvas to reposition active clip/image!
   canvas.addEventListener('mousedown', (e) => {
     if (exporting || !lastClipRect) return;
     const rect = canvas.getBoundingClientRect();
@@ -1029,9 +1302,15 @@
     const my = e.clientY - rect.top - dragOffsetY;
     lastClipRect.clip.xPct = Math.max(10, Math.min(90, (mx / rect.width) * 100));
     lastClipRect.clip.yPct = Math.max(12, Math.min(88, (my / rect.height) * 100));
-    renderAtSec(elapsedSec, true);
+    renderAtSec(elapsedSec, true, 0.016);
   });
   window.addEventListener('mouseup', () => { isDraggingClip = false; });
+
+  function refreshSpeedProfile() {
+    if (state.routeTable) {
+      state.routeTable.speedProfile = buildSpeedCurve(state.routeTable);
+    }
+  }
 
   async function buildAndPlay() {
     $('btn-build').disabled = true;
@@ -1050,10 +1329,10 @@
       const data = await res.json();
       if (!data.routes?.length) throw new Error('No route');
       const tbl = buildTable(data.routes[0].geometry.coordinates);
-      tbl.speedCum = buildSpeedCurve(tbl);
+      tbl.speedProfile = buildSpeedCurve(tbl);
       state.routeTable = tbl;
       stopPassTimes = {};
-      $('dist-text').textContent = `दूरी: ${state.routeTable.totalKm.toFixed(1)} km`;
+      $('dist-text').textContent = `दूरी: ${Math.ceil(state.routeTable.totalKm)} km`;
       addRouteLayers();
       renderClipsList();
       elapsedSec = 0;
@@ -1068,7 +1347,7 @@
       $('btn-play').textContent = '❚❚ Pause';
       cancelAnimationFrame(rafId);
       rafId = requestAnimationFrame(loop);
-      toast('✓ Route तैयार है — Confetti, Speed Curve & Top Bar चालू!');
+      toast('✓ Route तैयार है — अपना पसंदीदा Vehicle/Santa चुनें!');
     } catch {
       toast('रास्ता नहीं मिला — Start/End लोकेशन चेक करें।');
     } finally {
@@ -1111,7 +1390,8 @@
     updateExportButtonLabel();
     const startSec = state.expStartSec;
     const lenSec = state.expLengthSec;
-    const fps = 30;
+    const fps = state.exportFps;
+    const bitrate = fps === 60 ? 9_000_000 : 6_500_000;
     const totalFrames = Math.ceil(lenSec * fps);
     const isHoriz = state.orientation === 'horizontal';
     const dpr = 2;
@@ -1128,8 +1408,8 @@
     $('btn-export').disabled = true;
     $('btn-stop-export').classList.remove('hidden');
     $('rec-badge').classList.remove('hidden');
-    $('rec-text').textContent = 'Exporting MP4 0%';
-    $('exp-status').textContent = `${startSec}s से ${startSec + lenSec}s तक सीधा MP4 बन रहा है...`;
+    $('rec-text').textContent = `Exporting ${fps}fps 0%`;
+    $('exp-status').textContent = `${startSec}s से ${startSec + lenSec}s तक ${fps}fps MP4 बन रहा है...`;
 
     const origFrameStyle = frame.getAttribute('style') || '';
     frame.style.width = `${cssW}px`;
@@ -1147,7 +1427,7 @@
     comp.height = outH;
     const compCtx = comp.getContext('2d', { alpha: false });
     const mapCanvas = map.getCanvas();
-    const fileBase = `mapstudio-step6-${state.orientation}-${startSec}s-to-${startSec + lenSec}s.mp4`;
+    const fileBase = `mapstudio-step7-${state.vehicle}-${fps}fps-${startSec}s-to-${startSec + lenSec}s.mp4`;
 
     try {
       const muxer = new Mp4Muxer.Muxer({
@@ -1161,43 +1441,45 @@
         error: () => { failed = true; }
       });
 
-      const codecs = ['avc1.640028', 'avc1.4d0028', 'avc1.420028'];
+      const codecs = ['avc1.64002a', 'avc1.640028', 'avc1.4d0028', 'avc1.420028'];
       let picked = null;
       for (const cd of codecs) {
         try {
-          const s = await VideoEncoder.isConfigSupported({ codec: cd, width: outW, height: outH, bitrate: 6_500_000, framerate: fps });
+          const s = await VideoEncoder.isConfigSupported({ codec: cd, width: outW, height: outH, bitrate, framerate: fps });
           if (s.supported) { picked = cd; break; }
         } catch {}
       }
       if (!picked) throw new Error('No H.264 codec supported');
-      encoder.configure({ codec: picked, width: outW, height: outH, bitrate: 6_500_000, framerate: fps });
+      encoder.configure({ codec: picked, width: outW, height: outH, bitrate, framerate: fps });
 
       const frameUs = Math.round(1_000_000 / fps);
+      const dtStep = 1 / fps;
       for (let i = 0; i <= totalFrames && !failed && !abortExport; i++) {
         const curSec = startSec + i / fps;
         const timeFrac = Math.min(1, curSec / state.durationSec);
-        const preKm = mapTimeToDistFrac(timeFrac) * state.routeTable.totalKm;
+        const { distFrac } = mapTimeToDistAndSpeed(timeFrac);
+        const preKm = distFrac * state.routeTable.totalKm;
         const preInfo = curSec <= state.durationSec ? findActiveClip(preKm) : { clip: null, clipLocalSec: 0 };
         if (preInfo?.clip?.videoEl && preInfo.clipLocalSec <= (preInfo.clip.mediaDurSec || 999)) {
           await seekVideoExact(preInfo.clip.videoEl, preInfo.clipLocalSec);
         }
 
-        renderAtSec(curSec, true);
-        await waitTiles(150);
+        renderAtSec(curSec, i === 0, dtStep);
+        await waitTiles(140);
 
         compCtx.fillStyle = '#070b14';
         compCtx.fillRect(0, 0, outW, outH);
         compCtx.drawImage(mapCanvas, 0, 0, outW, outH);
         compCtx.drawImage(canvas, 0, 0, outW, outH);
 
-        while (encoder.encodeQueueSize > 5 && !failed && !abortExport) {
+        while (encoder.encodeQueueSize > 6 && !failed && !abortExport) {
           await new Promise((r) => setTimeout(r, 8));
         }
 
         const vf = new VideoFrame(comp, { timestamp: i * frameUs, duration: frameUs });
         encoder.encode(vf, { keyFrame: i % fps === 0 });
         vf.close();
-        $('rec-text').textContent = `Exporting MP4 ${Math.round((i / totalFrames) * 100)}%`;
+        $('rec-text').textContent = `Exporting ${fps}fps ${Math.round((i / totalFrames) * 100)}%`;
       }
 
       if (abortExport) {
@@ -1209,8 +1491,8 @@
         encoder.close();
         muxer.finalize();
         downloadBlob(new Blob([muxer.target.buffer], { type: 'video/mp4' }), fileBase);
-        $('exp-status').textContent = `✓ MP4 डाउनलोड हो गया (${startSec}s → ${startSec + lenSec}s)!`;
-        toast('✓ सीधा MP4 डाउनलोड हो गया!');
+        $('exp-status').textContent = `✓ ${fps}fps MP4 डाउनलोड हो गया (${startSec}s → ${startSec + lenSec}s)!`;
+        toast(`✓ ${fps}fps MP4 डाउनलोड हो गया!`);
       } else {
         throw new Error('Encode failed');
       }
@@ -1226,7 +1508,7 @@
       $('btn-export').disabled = false;
       $('btn-stop-export').classList.add('hidden');
       $('rec-badge').classList.add('hidden');
-      renderAtSec(elapsedSec, true);
+      renderAtSec(elapsedSec, true, 0.033);
     }
   }
 
@@ -1241,13 +1523,49 @@
     URL.revokeObjectURL(url);
   }
 
-  function refreshSpeedProfile() {
-    if (state.routeTable) {
-      state.routeTable.speedCum = buildSpeedCurve(state.routeTable);
-    }
-  }
+  // Wire Vehicle Buttons
+  document.querySelectorAll('.veh-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.veh-btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      state.vehicle = btn.dataset.veh;
+      $('custom-veh-box').classList.toggle('hidden', state.vehicle !== 'custom');
+      if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
+    });
+  });
 
-  // Wire UI
+  $('custom-veh-file').addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    const im = new Image();
+    im.onload = () => {
+      state.customVehImg = im;
+      $('custom-veh-name').textContent = `✓ अपलोड हो गया: ${file.name.slice(0, 24)}`;
+      if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
+    };
+    im.src = url;
+  });
+
+  $('opt-santa-on-car').addEventListener('change', (e) => {
+    state.santaOnCar = e.target.checked;
+    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
+  });
+
+  // Wire FPS buttons
+  $('fps-30').addEventListener('click', () => {
+    state.exportFps = 30;
+    $('fps-30').classList.add('active');
+    $('fps-60').classList.remove('active');
+    updateExportButtonLabel();
+  });
+  $('fps-60').addEventListener('click', () => {
+    state.exportFps = 60;
+    $('fps-60').classList.add('active');
+    $('fps-30').classList.remove('active');
+    updateExportButtonLabel();
+  });
+
   $('btn-pick-start').addEventListener('click', () => {
     state.pickTarget = 'start';
     $('btn-pick-start').classList.add('active');
@@ -1266,14 +1584,14 @@
     $('ori-vertical').classList.add('active');
     $('ori-horizontal').classList.remove('active');
     frame.className = 'video-frame vertical';
-    setTimeout(() => { map.resize(); resizeOverlay(); if (state.routeTable) renderAtSec(elapsedSec, true); }, 60);
+    setTimeout(() => { map.resize(); resizeOverlay(); if (state.routeTable) renderAtSec(elapsedSec, true, 0.033); }, 60);
   });
   $('ori-horizontal').addEventListener('click', () => {
     state.orientation = 'horizontal';
     $('ori-horizontal').classList.add('active');
     $('ori-vertical').classList.remove('active');
     frame.className = 'video-frame horizontal';
-    setTimeout(() => { map.resize(); resizeOverlay(); if (state.routeTable) renderAtSec(elapsedSec, true); }, 60);
+    setTimeout(() => { map.resize(); resizeOverlay(); if (state.routeTable) renderAtSec(elapsedSec, true, 0.033); }, 60);
   });
 
   function syncCompassControl() {
@@ -1292,32 +1610,32 @@
     $('cam-north').classList.add('active');
     $('cam-follow').classList.remove('active');
     syncCompassControl();
-    if (state.routeTable && !playing) renderAtSec(elapsedSec, true);
+    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
   });
   $('opt-compass').addEventListener('change', (e) => {
     state.showCompass = e.target.checked;
-    if (state.routeTable && !playing) renderAtSec(elapsedSec, true);
+    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
   });
 
   $('opt-top-bar').addEventListener('change', (e) => {
     state.showTopBar = e.target.checked;
-    if (state.routeTable && !playing) renderAtSec(elapsedSec, true);
+    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
   });
   $('opt-dyn-zoom').addEventListener('change', (e) => { state.dynamicZoom = e.target.checked; });
   $('opt-zoom').addEventListener('input', (e) => {
     state.zoom = Number(e.target.value);
     $('val-zoom').textContent = state.zoom.toFixed(1);
-    if (state.routeTable && !playing) renderAtSec(elapsedSec, true);
+    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
   });
   $('opt-tilt').addEventListener('input', (e) => {
     state.tilt = Number(e.target.value);
     $('val-tilt').textContent = `${state.tilt}°`;
-    if (state.routeTable && !playing) renderAtSec(elapsedSec, true);
+    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
   });
   $('opt-car-size').addEventListener('input', (e) => {
     state.carSize = Number(e.target.value);
     $('val-car-size').textContent = `${state.carSize.toFixed(1)}x`;
-    if (state.routeTable && !playing) renderAtSec(elapsedSec, true);
+    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
   });
   $('opt-duration').addEventListener('input', (e) => {
     state.durationSec = Number(e.target.value);
@@ -1349,7 +1667,8 @@
   $('btn-add-stop').addEventListener('click', () => {
     const total = state.routeTable ? state.routeTable.totalKm : 27;
     const km = Number(Math.min(total - 0.5, Math.max(1, (state.stops.length + 1) * (total / 4))).toFixed(1));
-    state.stops.push({ id: `s_${Date.now()}`, name: `स्टॉप ${state.stops.length + 1}`, km, color: 'yellow', confetti: true });
+    state.stops.push({ id: `s_${Date.now()}`, name: `स्टॉप ${state.stops.length + 1}`, km, color: 'yellow', confetti: true, action: 'pass' });
+    refreshSpeedProfile();
     renderStopsList();
   });
 
@@ -1400,7 +1719,7 @@
   $('scrubber').addEventListener('input', (e) => {
     if (!state.routeTable) return;
     elapsedSec = (Number(e.target.value) / 1000) * getTotalTimelineSec();
-    renderAtSec(elapsedSec, true);
+    renderAtSec(elapsedSec, true, 0.033);
   });
 
   syncCompassControl();

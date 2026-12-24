@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MapStudio Step 6 — Confetti, Speed Curve, Top Distance Bar & Drag Clips</title>
+  <title>MapStudio Step 7 — Animated Vehicles (Car, Santa, Runner, Bus, Cycle) & 60 FPS MP4</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&family=Noto+Sans+Devanagari:wght@600;700;800&display=swap" rel="stylesheet" />
@@ -14,7 +14,7 @@
   <div class="app-shell">
     <aside class="panel">
       <div class="brand">
-        <span class="badge">STEP 6 • CONFETTI • SPEED CURVE • DRAG CLIPS</span>
+        <span class="badge">STEP 7 • SANTA • RUNNER • BUS • CYCLE • 60 FPS MP4</span>
         <h1>MapStudio Content Engine</h1>
       </div>
 
@@ -37,7 +37,31 @@
         <input id="end-name" type="text" value="गुजर ताल, जौनपुर" placeholder="End नाम..." />
       </div>
 
-      <!-- 2. Orientation & Camera Mode -->
+      <!-- 2. Moving Object / Vehicle Selector (Animated Top-Down!) -->
+      <div class="card">
+        <label class="label">3. Moving Object / Vehicle</label>
+        <div class="veh-grid">
+          <button class="veh-btn active" data-veh="car">🚗 SUV</button>
+          <button class="veh-btn" data-veh="santa">🎅 Santa</button>
+          <button class="veh-btn" data-veh="runner">🏃 Runner</button>
+          <button class="veh-btn" data-veh="bus">🚌 Bus</button>
+          <button class="veh-btn" data-veh="cycle">🚴 Cycle</button>
+          <button class="veh-btn" data-veh="custom">📎 Custom</button>
+        </div>
+        <div id="custom-veh-box" class="hidden" style="margin-top:4px;">
+          <label class="btn-chip" style="display:inline-block; cursor:pointer; width:100%; text-align:center;">
+            📤 PNG / WebP / SVG / GIF अपलोड करें (Top-View, मुंह ऊपर ↑)
+            <input id="custom-veh-file" type="file" accept="image/png,image/webp,image/svg+xml,image/gif" class="hidden" />
+          </label>
+          <small id="custom-veh-name" class="hint" style="display:block; margin-top:3px;">टिप: टॉप-व्यू इमेज में ऑब्जेक्ट का मुंह ऊपर (North) की तरफ हो।</small>
+        </div>
+        <label class="check-row" style="margin-top:2px;">
+          <input id="opt-santa-on-car" type="checkbox" />
+          <span>🎅 Car के ऊपर Santa बैठाएँ (SUV mode में)</span>
+        </label>
+      </div>
+
+      <!-- 3. Orientation & Camera Mode -->
       <div class="card">
         <label class="label">Video Orientation</label>
         <div class="seg">
@@ -55,11 +79,11 @@
         </label>
       </div>
 
-      <!-- 3. Zoom, Tilt, Car Size & Realistic Speed Curve -->
+      <!-- 4. Zoom, Tilt, Car Size & Realistic Speed Curve -->
       <div class="card">
         <label class="check-row">
           <input id="opt-top-bar" type="checkbox" checked />
-          <span>📍 टॉप Distance Progress बार (Start → End)</span>
+          <span>📍 टॉप Road Dashboard (Start → End + Meter)</span>
         </label>
         <label class="check-row">
           <input id="opt-dyn-zoom" type="checkbox" checked />
@@ -74,8 +98,8 @@
           <input id="opt-tilt" type="range" min="0" max="70" step="5" value="50" />
         </label>
         <label class="slider-row">
-          <span>Car Size (कार का आकार): <strong id="val-car-size">0.9x</strong></span>
-          <input id="opt-car-size" type="range" min="0.6" max="2.0" step="0.1" value="0.9" />
+          <span>Object Size: <strong id="val-car-size">1.0x</strong></span>
+          <input id="opt-car-size" type="range" min="0.6" max="2.2" step="0.1" value="1.0" />
         </label>
         <label class="slider-row">
           <span>Total Route Duration: <strong id="val-duration">24s</strong></span>
@@ -91,7 +115,7 @@
         </label>
         <label class="check-row">
           <input id="opt-turn-slow" type="checkbox" checked />
-          <span>मोड़ व मंज़िल पर स्वाभाविक धीमापन (Braking)</span>
+          <span>मोड़ व मंज़िल पर स्वाभाविक धीमापन (Brake Lights)</span>
         </label>
         <label class="slider-row">
           <span>End Zoom Hold (मंज़िल पर): <strong id="val-endhold">0s</strong></span>
@@ -99,29 +123,33 @@
         </label>
       </div>
 
-      <!-- 4. Stops (Car UNDER boards, per-stop custom color + Confetti toggle!) -->
+      <!-- 5. Stops (Car UNDER boards, Color, Confetti, Slow/Halt) -->
       <div class="card">
         <div class="row-between">
-          <label class="label">Stops (कार बोर्ड के नीचे से गुजरेगी)</label>
+          <label class="label">Stops (रंग, Confetti, Slow/Halt)</label>
           <button id="btn-add-stop" class="btn-chip">+ स्टॉप</button>
         </div>
-        <small class="hint">हर स्टॉप के लिए अलग कलर और <strong>🎉 Confetti</strong> On/Off चुनें।</small>
+        <small class="hint">अब PiP के छोटे मैप में भी स्टॉप का छोटा डॉट दिखेगा!</small>
         <div id="stops-list" class="clips-list"></div>
       </div>
 
-      <!-- 5. In-Video Clips / Photos (Drag & Resize right on Preview!) -->
+      <!-- 6. In-Video Clips / Photos (Drag & Resize right on Preview!) -->
       <div class="card">
         <div class="row-between">
           <label class="label">In-Video Clips / Photos</label>
           <button id="btn-add-clip" class="btn-chip">+ क्लिप रेंज</button>
         </div>
-        <small class="hint">प्रिव्यू में Pause/Scrub करके कार्ड को <strong>माउस से ड्रैग</strong> करें और X/Y/Size सेट करें।</small>
+        <small class="hint">प्रिव्यू में Pause/Scrub करके कार्ड को <strong>माउस से ड्रैग</strong> करें।</small>
         <div id="clips-list" class="clips-list"></div>
       </div>
 
-      <!-- 6. Direct MP4 Export Control -->
+      <!-- 7. Direct MP4 Export Control (30 / 60 FPS!) -->
       <div class="card">
         <label class="label">Direct MP4 Export (WebCodecs H.264)</label>
+        <div class="seg" style="margin-bottom:2px;">
+          <button id="fps-30" class="seg-btn active">30 FPS (Fast)</button>
+          <button id="fps-60" class="seg-btn">60 FPS (Ultra Smooth)</button>
+        </div>
         <div class="grid-2">
           <label class="mini-label">Start (sec)
             <input id="exp-start" type="number" min="0" max="95" step="1" value="0" />
@@ -137,7 +165,7 @@
         <small id="exp-status" class="hint">सीधे <strong>.mp4</strong> फ़ाइल डाउनलोड होगी (PiP बॉटम-लीक फिक्स के साथ)।</small>
       </div>
 
-      <!-- 7. Playback -->
+      <!-- 8. Playback -->
       <button id="btn-build" class="btn-primary">🚗 Route बनाएँ & Play करें</button>
       <div class="row">
         <button id="btn-play" class="btn-secondary" disabled>❚❚ Pause</button>
@@ -155,7 +183,6 @@
       <div id="video-frame" class="video-frame vertical">
         <div id="map"></div>
         <canvas id="car-canvas"></canvas>
-        <!-- Drag hint shown when hovering an active clip card in preview -->
         <div id="drag-pill" class="drag-pill hidden">✋ ड्रैग करके पोज़ीशन बदलें</div>
         <div id="rec-badge" class="rec-badge hidden">
           <span class="dot"></span> <span id="rec-text">Exporting...</span>
