@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MapStudio Step 7 — Animated Vehicles (Car, Santa, Runner, Bus, Cycle) & 60 FPS MP4</title>
+  <title>MapStudio Step 8 — Clean Dashboard, Lower Car Focus, End Summary Card & 3s Zoom Hold</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&family=Noto+Sans+Devanagari:wght@600;700;800&display=swap" rel="stylesheet" />
@@ -14,7 +14,7 @@
   <div class="app-shell">
     <aside class="panel">
       <div class="brand">
-        <span class="badge">STEP 7 • SANTA • RUNNER • BUS • CYCLE • 60 FPS MP4</span>
+        <span class="badge">STEP 8 • CLEAN TOP BAR • LOWER CAR • END SUMMARY</span>
         <h1>MapStudio Content Engine</h1>
       </div>
 
@@ -37,7 +37,7 @@
         <input id="end-name" type="text" value="गुजर ताल, जौनपुर" placeholder="End नाम..." />
       </div>
 
-      <!-- 2. Moving Object / Vehicle Selector (Animated Top-Down!) -->
+      <!-- 2. Moving Object / Vehicle Selector -->
       <div class="card">
         <label class="label">3. Moving Object / Vehicle</label>
         <div class="veh-grid">
@@ -50,10 +50,10 @@
         </div>
         <div id="custom-veh-box" class="hidden" style="margin-top:4px;">
           <label class="btn-chip" style="display:inline-block; cursor:pointer; width:100%; text-align:center;">
-            📤 PNG / WebP / SVG / GIF अपलोड करें (Top-View, मुंह ऊपर ↑)
+            📤 PNG / WebP / SVG / GIF अपलोड करें (Top-View ↑)
             <input id="custom-veh-file" type="file" accept="image/png,image/webp,image/svg+xml,image/gif" class="hidden" />
           </label>
-          <small id="custom-veh-name" class="hint" style="display:block; margin-top:3px;">टिप: टॉप-व्यू इमेज में ऑब्जेक्ट का मुंह ऊपर (North) की तरफ हो।</small>
+          <small id="custom-veh-name" class="hint" style="display:block; margin-top:3px;">टिप: टॉप-व्यू इमेज में ऑब्जेक्ट का मुंह ऊपर (North) हो।</small>
         </div>
         <label class="check-row" style="margin-top:2px;">
           <input id="opt-santa-on-car" type="checkbox" />
@@ -79,11 +79,11 @@
         </label>
       </div>
 
-      <!-- 4. Zoom, Tilt, Car Size & Realistic Speed Curve -->
+      <!-- 4. Zoom, Tilt, Car Position & Speed Curve -->
       <div class="card">
         <label class="check-row">
           <input id="opt-top-bar" type="checkbox" checked />
-          <span>📍 टॉप Road Dashboard (Start → End + Meter)</span>
+          <span>📍 टॉप Road Dashboard (Start → End)</span>
         </label>
         <label class="check-row">
           <input id="opt-dyn-zoom" type="checkbox" checked />
@@ -102,6 +102,10 @@
           <input id="opt-car-size" type="range" min="0.6" max="2.2" step="0.1" value="1.0" />
         </label>
         <label class="slider-row">
+          <span>Car Position (नीचे ↔ ऊपर): <strong id="val-car-offset">62%</strong></span>
+          <input id="opt-car-offset" type="range" min="50" max="74" step="2" value="62" />
+        </label>
+        <label class="slider-row">
           <span>Total Route Duration: <strong id="val-duration">24s</strong></span>
           <input id="opt-duration" type="range" min="10" max="90" step="1" value="24" />
         </label>
@@ -118,22 +122,39 @@
           <span>मोड़ व मंज़िल पर स्वाभाविक धीमापन (Brake Lights)</span>
         </label>
         <label class="slider-row">
-          <span>End Zoom Hold (मंज़िल पर): <strong id="val-endhold">0s</strong></span>
-          <input id="opt-endhold" type="range" min="0" max="6" step="0.5" value="0" />
+          <span>End Zoom Hold (Default 3s): <strong id="val-endhold">3s</strong></span>
+          <input id="opt-endhold" type="range" min="0" max="8" step="0.5" value="3" />
         </label>
       </div>
 
-      <!-- 5. Stops (Car UNDER boards, Color, Confetti, Slow/Halt) -->
+      <!-- 5. End Journey Summary Card (Optional & Editable!) -->
+      <div class="card">
+        <label class="check-row">
+          <input id="opt-summary" type="checkbox" checked />
+          <span>🏁 End में Journey Summary बॉक्स दिखाएँ</span>
+        </label>
+        <input id="summary-title" type="text" value="सफर पूरा हुआ!" placeholder="Summary टाइटल..." />
+        <input id="summary-text" type="text" value="जौनपुर शाही पुल से गुजर ताल तक की यात्रा" placeholder="Summary लाइन लिखें..." />
+        <div class="grid-2">
+          <select id="summary-pos" title="Summary बॉक्स की जगह">
+            <option value="bottom" selected>Position: Bottom</option>
+            <option value="top">Position: Top</option>
+          </select>
+          <span class="hint" style="align-self:center;">लोकेशन ऊपर/बीच में साफ दिखेगी</span>
+        </div>
+      </div>
+
+      <!-- 6. Stops -->
       <div class="card">
         <div class="row-between">
           <label class="label">Stops (रंग, Confetti, Slow/Halt)</label>
           <button id="btn-add-stop" class="btn-chip">+ स्टॉप</button>
         </div>
-        <small class="hint">अब PiP के छोटे मैप में भी स्टॉप का छोटा डॉट दिखेगा!</small>
+        <small class="hint">PiP के छोटे मैप में भी स्टॉप का छोटा डॉट दिखेगा!</small>
         <div id="stops-list" class="clips-list"></div>
       </div>
 
-      <!-- 6. In-Video Clips / Photos (Drag & Resize right on Preview!) -->
+      <!-- 7. In-Video Clips / Photos -->
       <div class="card">
         <div class="row-between">
           <label class="label">In-Video Clips / Photos</label>
@@ -143,7 +164,7 @@
         <div id="clips-list" class="clips-list"></div>
       </div>
 
-      <!-- 7. Direct MP4 Export Control (30 / 60 FPS!) -->
+      <!-- 8. Direct MP4 Export Control -->
       <div class="card">
         <label class="label">Direct MP4 Export (WebCodecs H.264)</label>
         <div class="seg" style="margin-bottom:2px;">
@@ -152,20 +173,20 @@
         </div>
         <div class="grid-2">
           <label class="mini-label">Start (sec)
-            <input id="exp-start" type="number" min="0" max="95" step="1" value="0" />
+            <input id="exp-start" type="number" min="0" max="98" step="1" value="0" />
           </label>
           <label class="mini-label">Length (sec)
-            <input id="exp-length" type="number" min="2" max="96" step="1" value="10" />
+            <input id="exp-length" type="number" min="2" max="98" step="1" value="10" />
           </label>
         </div>
         <div class="row">
           <button id="btn-export" class="btn-export" style="flex:1;" disabled>⬇ Export MP4 (0s → 10s)</button>
           <button id="btn-stop-export" class="btn-stop hidden">⛔ Stop</button>
         </div>
-        <small id="exp-status" class="hint">सीधे <strong>.mp4</strong> फ़ाइल डाउनलोड होगी (PiP बॉटम-लीक फिक्स के साथ)।</small>
+        <small id="exp-status" class="hint">सीधे <strong>.mp4</strong> फ़ाइल डाउनलोड होगी (Default 3s End Hold के साथ)।</small>
       </div>
 
-      <!-- 8. Playback -->
+      <!-- 9. Playback -->
       <button id="btn-build" class="btn-primary">🚗 Route बनाएँ & Play करें</button>
       <div class="row">
         <button id="btn-play" class="btn-secondary" disabled>❚❚ Pause</button>
@@ -173,7 +194,7 @@
       </div>
       <div class="meta-bar">
         <span id="dist-text">दूरी: -- km</span>
-        <span id="prog-text">0.0s / 24.0s</span>
+        <span id="prog-text">0.0s / 27.0s</span>
       </div>
       <input id="scrubber" type="range" min="0" max="1000" value="0" disabled />
     </aside>
