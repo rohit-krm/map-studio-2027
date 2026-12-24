@@ -2,8 +2,9 @@
   const $ = (id) => document.getElementById(id);
 
   const state = {
-    start: { lat: 25.74944, lng: 82.68494, name: 'जौनपुर शाही पुल' },
-    end: { lat: 25.96654, lng: 82.65333, name: 'गुजर ताल, जौनपुर' },
+    start: { lat: 25.74944, lng: 82.68494, name: 'जौनपुर शाही पुल', pinImg: null },
+    end: { lat: 25.96654, lng: 82.65333, name: 'गुजर ताल, जौनपुर', pinImg: null },
+    pinSize: 1.0,
     pickTarget: 'start',
     vehicle: 'car',            // 'car' | 'santa' | 'runner' | 'bus' | 'cycle' | 'custom'
     santaOnCar: false,
@@ -11,21 +12,25 @@
     orientation: 'vertical',
     cameraMode: 'follow',      // 'follow' | 'north'
     showCompass: true,         // active ONLY in North-Up
-    showTopBar: true,          // Clean Top Road Dashboard (NO cluttered left speedometer!)
+    showTopBar: true,
+    borderStyle: 'cyan_gold',  // 'cyan_gold' | 'sunset' | 'neon_green' | 'tricolor' | 'none'
+    borderWidth: 5,
     dynamicZoom: true,
     zoom: 14.2,
     tilt: 50,
     carSize: 1.0,
-    carOffsetPct: 62,          // Car placed slightly BELOW center (62%) to reveal road ahead!
+    carOffsetPct: 62,
     durationSec: 24,
     slowStart: true,
     pickupSec: 1.5,
     turnSlow: true,
-    endHoldSec: 3,             // DEFAULT 3s End Zoom Hold!
-    showSummary: true,         // Optional End Journey Summary Box
+    endHoldSec: 3,             // DEFAULT 3s End Zoom Hold
+    showSummary: true,
+    showEndConfetti: true,     // BIG confetti burst at destination!
     summaryTitle: 'सफर पूरा हुआ!',
     summaryText: 'जौनपुर शाही पुल से गुजर ताल तक की यात्रा',
-    summaryPos: 'bottom',      // 'bottom' | 'top'
+    summaryXPct: 50,
+    summaryYPct: 80,           // Draggable End Summary Card coordinates
     exportFps: 30,
     expStartSec: 0,
     expLengthSec: 10,
@@ -50,11 +55,12 @@
   let wheelSteer = 0;
   let animPhase = 0;
 
-  const CONFETTI_COLORS = ['#facc15', '#22c55e', '#00e5ff', '#f97316', '#ec4899', '#ffffff'];
+  const CONFETTI_COLORS = ['#facc15', '#22c55e', '#00e5ff', '#f97316', '#ec4899', '#a855f7', '#ffffff'];
   let stopPassTimes = {};
 
   let lastClipRect = null;
-  let isDraggingClip = false;
+  let lastSummaryRect = null;
+  let dragTarget = null; // 'clip' | 'summary' | null
   let dragOffsetX = 0;
   let dragOffsetY = 0;
 
@@ -134,6 +140,7 @@
     return { coords, cumKm, bearings, totalKm, turns };
   }
 
+  // ASYMMETRIC BRAKING CURVE: Slow down BEFORE the stop, instant quick pickup RIGHT AFTER the stop!
   function buildSpeedCurve(table) {
     const N = 260;
     const weights = new Float64Array(N + 1);
@@ -156,10 +163,15 @@
       if (state.turnSlow && table && table.turns.length) {
         const approxKm = u * table.totalKm;
         for (const t of table.turns) {
-          const d = Math.abs(approxKm - t.km);
-          if (d < 0.7) {
-            const bell = 0.5 - 0.5 * Math.cos((1 - d / 0.7) * Math.PI);
-            spd *= Math.max(0.36, 1 - bell * (0.30 + 0.34 * t.sev));
+          const d = approxKm - t.km;
+          // Brake from -0.75km to 0, recover fast from 0 to +0.25km
+          if (d >= -0.75 && d <= 0) {
+            const p = 1 - Math.abs(d) / 0.75;
+            spd *= Math.max(0.38, 1 - Math.sin(p * Math.PI * 0.5) * (0.28 + 0.32 * t.sev));
+            break;
+          } else if (d > 0 && d <= 0.25) {
+            const p = d / 0.25;
+            spd *= Math.max(0.38, 1 - (1 - p) * (0.28 + 0.32 * t.sev));
             break;
           }
         }
@@ -169,11 +181,16 @@
         const approxKm = u * table.totalKm;
         for (const st of state.stops) {
           if (st.action === 'slow' || st.action === 'halt') {
-            const d = Math.abs(approxKm - st.km);
-            const zone = st.action === 'halt' ? 0.55 : 0.75;
-            if (d < zone) {
-              const bell = 0.5 - 0.5 * Math.cos((1 - d / zone) * Math.PI);
-              spd *= st.action === 'halt' ? Math.max(0.10, 1 - bell * 0.90) : Math.max(0.40, 1 - bell * 0.60);
+            const d = approxKm - st.km; // negative = BEFORE stop, positive = AFTER stop
+            const preZone = st.action === 'halt' ? 0.95 : 0.80;
+            const postZone = 0.22; // Instant quick pickup right after passing stop!
+            const minSpd = st.action === 'halt' ? 0.10 : 0.38;
+            if (d >= -preZone && d <= 0) {
+              const p = 1 - Math.abs(d) / preZone; // 0 far -> 1 at stop
+              spd *= 1 - (1 - minSpd) * (0.5 - 0.5 * Math.cos(p * Math.PI));
+            } else if (d > 0 && d <= postZone) {
+              const p = d / postZone; // 0 at stop -> 1 recovered
+              spd *= minSpd + (1 - minSpd) * (0.5 - 0.5 * Math.cos(p * Math.PI));
             }
           }
         }
@@ -321,7 +338,7 @@
     });
 
     map.on('click', (e) => {
-      if (playing || exporting || isDraggingClip) return;
+      if (playing || exporting || dragTarget) return;
       if (state.pickTarget === 'start') {
         state.start.lat = e.lngLat.lat; state.start.lng = e.lngLat.lng;
         startMarker.setLngLat([e.lngLat.lng, e.lngLat.lat]);
@@ -407,8 +424,8 @@
           </label>
           <select class="st-action" title="स्टॉप पर स्पीड">
             <option value="pass" ${st.action === 'pass' ? 'selected' : ''}>Normal Pass</option>
-            <option value="slow" ${st.action === 'slow' ? 'selected' : ''}>Slow Down</option>
-            <option value="halt" ${st.action === 'halt' ? 'selected' : ''}>Near Halt</option>
+            <option value="slow" ${st.action === 'slow' ? 'selected' : ''}>Slow Before Stop</option>
+            <option value="halt" ${st.action === 'halt' ? 'selected' : ''}>Halt Before Stop</option>
           </select>
         </div>
       `;
@@ -586,49 +603,82 @@
     c.restore();
   }
 
-  // CLEAN Top Road Dashboard (NO cluttered left speedometer dial — clean rounded KM + crisp moving marker!)
+  // Animated Gradient / Pattern Video Frame Border (Also seals bottom edge completely!)
+  function drawAnimatedFrameBorder(c, w, h, sec) {
+    if (state.borderStyle === 'none') return;
+    const bw = Math.max(2, state.borderWidth);
+    c.save();
+    const grad = c.createLinearGradient(0, 0, w, h);
+    if (state.borderStyle === 'cyan_gold') {
+      grad.addColorStop(0, '#00e5ff');
+      grad.addColorStop(0.5, '#facc15');
+      grad.addColorStop(1, '#22c55e');
+    } else if (state.borderStyle === 'sunset') {
+      grad.addColorStop(0, '#f97316');
+      grad.addColorStop(0.5, '#ec4899');
+      grad.addColorStop(1, '#a855f7');
+    } else if (state.borderStyle === 'neon_green') {
+      grad.addColorStop(0, '#22c55e');
+      grad.addColorStop(0.5, '#4ade80');
+      grad.addColorStop(1, '#00e5ff');
+    } else {
+      grad.addColorStop(0, '#ff9933');
+      grad.addColorStop(0.5, '#ffffff');
+      grad.addColorStop(1, '#138808');
+    }
+
+    c.strokeStyle = grad;
+    c.lineWidth = bw * 2;
+    c.strokeRect(0, 0, w, h);
+
+    // Subtle animated light dash traveling around border
+    c.strokeStyle = 'rgba(255,255,255,0.45)';
+    c.lineWidth = Math.max(1.2, bw * 0.45);
+    c.setLineDash([28, 120]);
+    c.lineDashOffset = -(sec * 160);
+    c.strokeRect(bw * 0.5, bw * 0.5, w - bw, h - bw);
+    c.setLineDash([]);
+    c.restore();
+  }
+
+  // Premium Crisp Top Road Dashboard (NO boxy rectangle — real side-profile mini car / icon matches vehicle!)
   function drawTopDistanceBar(c, w, curKm, totalKm, driveFrac) {
     if (!state.showTopBar) return;
     const padX = 14;
     const barW = Math.min(w - padX * 2, 360);
     const x = (w - barW) / 2;
-    const y = 8;
+    const y = 10;
     const h = 44;
 
     c.save();
     c.fillStyle = 'rgba(7, 11, 20, 0.86)';
     c.strokeStyle = 'rgba(255, 255, 255, 0.18)';
     c.lineWidth = 1.1;
-    c.beginPath(); c.roundRect(x, y, barW, h, 11); c.fill(); c.stroke();
+    c.beginPath(); c.roundRect(x, y, barW, h, 12); c.fill(); c.stroke();
 
     const lineX1 = x + 22;
     const lineX2 = x + barW - 22;
     const lineY = y + 29;
 
-    // Dark asphalt road bar
     c.strokeStyle = '#334155';
     c.lineWidth = 8;
     c.lineCap = 'round';
     c.beginPath(); c.moveTo(lineX1, lineY); c.lineTo(lineX2, lineY); c.stroke();
 
-    // White dashed center lane
     c.strokeStyle = 'rgba(248,250,252,0.75)';
     c.lineWidth = 1.2;
     c.setLineDash([4, 4]);
     c.beginPath(); c.moveTo(lineX1, lineY); c.lineTo(lineX2, lineY); c.stroke();
     c.setLineDash([]);
 
-    // Active green progress road
     const carX = lineX1 + (lineX2 - lineX1) * Math.min(1, Math.max(0, driveFrac));
     c.strokeStyle = '#22c55e';
     c.lineWidth = 5;
     c.beginPath(); c.moveTo(lineX1, lineY); c.lineTo(carX, lineY); c.stroke();
 
-    // Proper teardrop Map Pins
     drawMapPin(c, lineX1, lineY + 1, '#22c55e');
     drawMapPin(c, lineX2, lineY + 1, '#ef4444');
 
-    // Clean Rounded KM centered above track
     const curRound = Math.round(curKm);
     const totRound = Math.ceil(totalKm);
     c.font = '800 11.5px Inter, sans-serif';
@@ -637,55 +687,148 @@
     c.textBaseline = 'middle';
     c.fillText(`${curRound} / ${totRound} km`, w / 2, y + 12);
 
-    // Crisp Glowing Progress Vehicle Dot / Mini Car moving cleanly along the road track
+    // Side-profile mini vehicle icon (curved roof + wheels, NOT a box!)
     c.save();
-    c.translate(carX, lineY - 1);
-    c.fillStyle = '#ffffff';
-    c.strokeStyle = '#0f172a';
-    c.lineWidth = 1.2;
-    c.beginPath(); c.roundRect(-8.5, -4.5, 17, 7, 3); c.fill(); c.stroke();
-    c.fillStyle = '#00e5ff';
-    c.beginPath(); c.roundRect(-4.5, -7.2, 9, 3.6, 1.4); c.fill();
+    c.translate(carX, lineY - 2);
+    if (state.vehicle === 'runner' || state.vehicle === 'santa') {
+      c.font = '13px sans-serif';
+      c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillText(state.vehicle === 'santa' ? '🎅' : '🏃', 0, -2);
+    } else if (state.vehicle === 'cycle') {
+      c.font = '13px sans-serif';
+      c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillText('🚴', 0, -2);
+    } else {
+      // Sleek curved SUV/Bus silhouette
+      c.fillStyle = state.vehicle === 'bus' ? '#f59e0b' : '#ffffff';
+      c.beginPath();
+      c.moveTo(-10, 1);
+      c.lineTo(-9, -4);
+      c.lineTo(-4.5, -8);
+      c.lineTo(4.5, -8);
+      c.lineTo(8.5, -3.5);
+      c.lineTo(10, -2.5);
+      c.lineTo(10, 1);
+      c.closePath();
+      c.fill();
+      // Window glass
+      c.fillStyle = '#0ea5e9';
+      c.beginPath();
+      c.moveTo(-3.8, -6.8); c.lineTo(3.8, -6.8); c.lineTo(6.2, -3.5); c.lineTo(-5.5, -3.5); c.closePath();
+      c.fill();
+      // Wheels
+      c.fillStyle = '#0f172a';
+      c.strokeStyle = '#cbd5e1';
+      c.lineWidth = 0.8;
+      c.beginPath(); c.arc(-5.5, 1.5, 2.5, 0, Math.PI * 2); c.fill(); c.stroke();
+      c.beginPath(); c.arc(5.5, 1.5, 2.5, 0, Math.PI * 2); c.fill(); c.stroke();
+    }
     c.restore();
 
     c.restore();
   }
 
-  // Optional Editable End Journey Summary Card (appears smoothly during End Hold!)
+  // Premium Glassmorphism End Summary Card (NO time shown, ONLY Distance, fully draggable!)
   function drawEndSummaryCard(c, w, h, endHoldFrac, totalKm) {
+    lastSummaryRect = null;
     if (!state.showSummary || endHoldFrac <= 0) return;
     const alpha = Math.min(1, endHoldFrac * 2.5);
-    const cardW = Math.min(w - 28, 340);
-    const cardH = 88;
-    const cx = (w - cardW) / 2;
-    const cy = state.summaryPos === 'top' ? (state.showTopBar ? 62 : 18) : (h - cardH - 28);
+    const cardW = Math.min(w - 32, 336);
+    const cardH = 92;
+    let cx = Math.round((w * (state.summaryXPct / 100)) - cardW / 2);
+    let cy = Math.round((h * (state.summaryYPct / 100)) - cardH / 2);
+    cx = Math.max(10, Math.min(w - cardW - 10, cx));
+    cy = Math.max(58, Math.min(h - cardH - 18, cy));
+    lastSummaryRect = { cx, cy, cw: cardW, ch: cardH };
 
     c.save();
     c.globalAlpha = alpha;
-    c.shadowColor = 'rgba(0,0,0,0.65)';
-    c.shadowBlur = 18;
-    c.fillStyle = 'rgba(9, 13, 22, 0.90)';
-    c.strokeStyle = '#22c55e';
-    c.lineWidth = 1.8;
-    c.beginPath(); c.roundRect(cx, cy, cardW, cardH, 12); c.fill(); c.stroke();
+    c.shadowColor = 'rgba(0,0,0,0.72)';
+    c.shadowBlur = 24;
+
+    // Glass background
+    const bgGrad = c.createLinearGradient(cx, cy, cx + cardW, cy + cardH);
+    bgGrad.addColorStop(0, 'rgba(15, 23, 42, 0.90)');
+    bgGrad.addColorStop(1, 'rgba(9, 13, 22, 0.94)');
+    c.fillStyle = bgGrad;
+    c.beginPath(); c.roundRect(cx, cy, cardW, cardH, 16); c.fill();
     c.shadowBlur = 0;
 
+    // Gradient neon border
+    const brdGrad = c.createLinearGradient(cx, cy, cx + cardW, cy + cardH);
+    brdGrad.addColorStop(0, '#00e5ff');
+    brdGrad.addColorStop(0.5, '#22c55e');
+    brdGrad.addColorStop(1, '#facc15');
+    c.strokeStyle = brdGrad;
+    c.lineWidth = 2;
+    c.beginPath(); c.roundRect(cx, cy, cardW, cardH, 16); c.stroke();
+
+    // Subtle top sheen
+    c.fillStyle = 'rgba(255,255,255,0.06)';
+    c.beginPath(); c.roundRect(cx + 2, cy + 2, cardW - 4, 24, [14, 14, 0, 0]); c.fill();
+
     // Title
-    c.font = '800 14.5px "Noto Sans Devanagari", "Inter", sans-serif';
+    c.font = '800 15.5px "Noto Sans Devanagari", "Inter", sans-serif';
     c.fillStyle = '#4ade80';
     c.textAlign = 'center';
     c.textBaseline = 'middle';
-    c.fillText(state.summaryTitle || 'सफर पूरा हुआ!', w / 2, cy + 24, cardW - 24);
+    c.fillText(state.summaryTitle || 'सफर पूरा हुआ!', cx + cardW / 2, cy + 26, cardW - 24);
 
     // Custom Description
-    c.font = '600 12px "Noto Sans Devanagari", "Inter", sans-serif';
+    c.font = '600 12.5px "Noto Sans Devanagari", "Inter", sans-serif';
     c.fillStyle = '#f8fafc';
-    c.fillText(state.summaryText || `${state.start.name} → ${state.end.name}`, w / 2, cy + 48, cardW - 24);
+    c.fillText(state.summaryText || `${state.start.name} → ${state.end.name}`, cx + cardW / 2, cy + 50, cardW - 24);
 
-    // Distance pill
-    c.font = '700 11px Inter, sans-serif';
+    // Distance pill ONLY (NO time shown!)
+    c.font = '800 11.5px Inter, sans-serif';
     c.fillStyle = '#00e5ff';
-    c.fillText(`कुल दूरी: ${Math.ceil(totalKm)} km • समय: ${state.durationSec}s`, w / 2, cy + 70, cardW - 24);
+    c.fillText(`कुल दूरी: ${Math.ceil(totalKm)} km`, cx + cardW / 2, cy + 73, cardW - 24);
+    c.restore();
+  }
+
+  // Premium Circular Photo Map Pin (Teardrop + Photo inside circle!)
+  function drawPhotoPin(c, w, h, x, y, name, color, imgEl) {
+    if (!name || x < -60 || x > w + 60 || y < -60 || y > h + 60) return;
+    const s = state.pinSize;
+    const r = Math.round(18 * s);
+    const stemH = Math.round(14 * s);
+    const cy = y - stemH - r;
+
+    c.save();
+    if (imgEl) {
+      // Teardrop glow & stem
+      c.shadowColor = 'rgba(0,0,0,0.6)'; c.shadowBlur = 10;
+      c.fillStyle = color;
+      c.beginPath();
+      c.moveTo(x, y);
+      c.lineTo(x - r * 0.48, cy + r * 0.72);
+      c.lineTo(x + r * 0.48, cy + r * 0.72);
+      c.closePath();
+      c.fill();
+
+      c.beginPath(); c.arc(x, cy, r + 2.5, 0, Math.PI * 2); c.fill();
+      c.shadowBlur = 0;
+
+      // Clipped circular photo
+      c.save();
+      c.beginPath(); c.arc(x, cy, r, 0, Math.PI * 2); c.clip();
+      const iw = imgEl.naturalWidth || 1, ih = imgEl.naturalHeight || 1;
+      const sc = Math.max((r * 2) / iw, (r * 2) / ih);
+      const dw = iw * sc, dh = ih * sc;
+      c.drawImage(imgEl, x - dw / 2, cy - dh / 2, dw, dh);
+      c.restore();
+
+      c.strokeStyle = '#ffffff';
+      c.lineWidth = 2;
+      c.beginPath(); c.arc(x, cy, r, 0, Math.PI * 2); c.stroke();
+
+      // Label pill above photo pin
+      drawTagFixed(c, w, h, x, cy - r - 15, name, color);
+    } else {
+      // Premium teardrop pill without photo
+      drawMapPin(c, x, y, color);
+      drawTagFixed(c, w, h, x, y - 28, name, color);
+    }
     c.restore();
   }
 
@@ -699,33 +842,34 @@
     c.shadowColor = 'rgba(0,0,0,0.85)';
     c.shadowBlur = 6;
     c.fillStyle = 'rgba(248, 250, 252, 0.46)';
-    c.fillText('N', w / 2, state.showTopBar ? 68 : pad + 6);
+    c.fillText('N', w / 2, state.showTopBar ? 70 : pad + 6);
     c.fillText('S', w / 2, h - pad - 12);
     c.fillText('W', pad + 6, h / 2);
     c.fillText('E', w - pad - 6, h / 2);
     c.restore();
   }
 
-  function drawConfettiBurst(c, cx, cy, ageSec) {
-    const dur = 1.25;
+  function drawConfettiBurst(c, cx, cy, ageSec, isBig = false) {
+    const dur = isBig ? 2.6 : 1.25;
     if (ageSec < 0 || ageSec > dur) return;
     const t = ageSec / dur;
-    const alpha = 1 - t * t;
-    const count = 34;
+    const alpha = 1 - Math.pow(t, 2.2);
+    const count = isBig ? 90 : 34;
     c.save();
     c.globalAlpha = Math.max(0, alpha);
     for (let i = 0; i < count; i++) {
       const seed = (i + 1) * 137.508;
       const angle = (seed % 360) * (Math.PI / 180);
-      const speed = 55 + ((i * 29) % 85);
+      const speed = (isBig ? 95 : 55) + ((i * 37) % (isBig ? 175 : 85));
       const px = cx + Math.cos(angle) * speed * t;
-      const py = cy + Math.sin(angle) * speed * t - 42 * t + 95 * t * t;
+      const py = cy + Math.sin(angle) * speed * t - (isBig ? 95 : 42) * t + (isBig ? 190 : 95) * t * t;
       const rot = seed + ageSec * (i % 2 === 0 ? 7 : -7);
+      const size = isBig ? 11 : 8;
       c.save();
       c.translate(px, py);
       c.rotate(rot);
       c.fillStyle = CONFETTI_COLORS[i % CONFETTI_COLORS.length];
-      c.fillRect(-4, -2.2, 8, 4.4);
+      c.fillRect(-size / 2, -size * 0.28, size, size * 0.56);
       c.restore();
     }
     c.restore();
@@ -984,10 +1128,11 @@
     if (!isPipSwap) {
       drawVehicleSprite(c, carX, carY, ang, 1.0, braking);
 
+      // Start & End Circular Photo Pins!
       const sPt = map.project([state.start.lng, state.start.lat]);
       const ePt = map.project([state.end.lng, state.end.lat]);
-      drawTagFixed(c, w, h, sPt.x, sPt.y - 18, state.start.name, '#22c55e');
-      drawTagFixed(c, w, h, ePt.x, ePt.y - 18, state.end.name, '#ef4444');
+      drawPhotoPin(c, w, h, sPt.x, sPt.y, state.start.name, '#22c55e', state.start.pinImg);
+      drawPhotoPin(c, w, h, ePt.x, ePt.y, state.end.name, '#ef4444', state.end.pinImg);
 
       state.stops.forEach((st) => {
         if (!st.name) return;
@@ -999,9 +1144,14 @@
         if (st.confetti && passed) {
           if (stopPassTimes[st.id] === undefined) stopPassTimes[st.id] = curSec;
           const age = curSec - stopPassTimes[st.id];
-          if (age >= 0 && age <= 1.25) drawConfettiBurst(c, pt.x, pt.y - 26, age);
+          if (age >= 0 && age <= 1.25) drawConfettiBurst(c, pt.x, pt.y - 26, age, false);
         }
       });
+
+      // BIG Celebration Confetti burst on destination arrival!
+      if (state.showEndConfetti && curSec >= state.durationSec - 0.1) {
+        drawConfettiBurst(c, ePt.x, ePt.y - 30, curSec - (state.durationSec - 0.1), true);
+      }
     }
 
     if (hasMedia && !videoFinished && alpha > 0.01) {
@@ -1021,9 +1171,9 @@
 
           const pw = Math.round(w * 0.30);
           const ph = Math.round(h * 0.24);
-          const pad = 14;
-          let px = w - pw - pad, py = h - ph - pad - 24;
-          if (activeClip.pipCorner === 'bl') { px = pad; py = h - ph - pad - 24; }
+          const pad = 16;
+          let px = w - pw - pad, py = h - ph - pad - 22;
+          if (activeClip.pipCorner === 'bl') { px = pad; py = h - ph - pad - 22; }
           else if (activeClip.pipCorner === 'tr') { px = w - pw - pad; py = state.showTopBar ? 62 : pad + 14; }
           else if (activeClip.pipCorner === 'tl') { px = pad; py = state.showTopBar ? 62 : pad + 14; }
 
@@ -1084,7 +1234,11 @@
       }
     }
 
-    if (!exporting && lastClipRect) {
+    drawCompass(c, w, h);
+    drawTopDistanceBar(c, w, curKm, totalKm, driveFrac);
+    drawEndSummaryCard(c, w, h, endHoldFrac, totalKm);
+
+    if (!exporting && (lastClipRect || lastSummaryRect)) {
       canvas.classList.add('draggable');
       $('drag-pill').classList.remove('hidden');
     } else {
@@ -1092,22 +1246,21 @@
       $('drag-pill').classList.add('hidden');
     }
 
-    drawCompass(c, w, h);
-    drawTopDistanceBar(c, w, curKm, totalKm, driveFrac);
-    drawEndSummaryCard(c, w, h, endHoldFrac, totalKm);
-
     if (includeAttribution) {
       c.save();
       const attr = 'Imagery © Esri, Maxar, Earthstar Geographics';
       c.font = '600 9.5px Inter, sans-serif';
       const aw = c.measureText(attr).width + 12;
       c.fillStyle = 'rgba(8,13,22,0.68)';
-      c.beginPath(); c.roundRect(w - aw - 8, h - 22, aw, 16, 4); c.fill();
+      c.beginPath(); c.roundRect(w - aw - 10, h - 24, aw, 16, 4); c.fill();
       c.fillStyle = 'rgba(248,250,252,0.88)';
       c.textAlign = 'right'; c.textBaseline = 'middle';
-      c.fillText(attr, w - 14, h - 14);
+      c.fillText(attr, w - 16, h - 16);
       c.restore();
     }
+
+    // Animated Gradient Border drawn LAST so it neatly seals all 4 edges!
+    drawAnimatedFrameBorder(c, w, h, curSec);
   }
 
   function findActiveClip(km) {
@@ -1157,7 +1310,6 @@
     const targetBearing = state.cameraMode === 'north' ? 0 : getLookAheadBearing(tbl, km);
     smoothBearing = instant ? targetBearing : lerpAngle(smoothBearing, targetBearing, kBear);
 
-    // Lower Car Offset: shift camera center slightly ahead (using padding.top) so car sits slightly BELOW center!
     const vh = $('map').clientHeight || 640;
     const shiftDownPx = Math.round(vh * ((state.carOffsetPct - 50) / 100));
 
@@ -1246,35 +1398,52 @@
     rafId = requestAnimationFrame(loop);
   }
 
+  // Dragging handler for BOTH Clip Cards AND End Summary Card!
   canvas.addEventListener('mousedown', (e) => {
-    if (exporting || !lastClipRect) return;
+    if (exporting) return;
     const rect = canvas.getBoundingClientRect();
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
-    const { clip, cx, cy, cw, ch } = lastClipRect;
-    if (mx >= cx && mx <= cx + cw && my >= cy && my <= cy + ch) {
-      isDraggingClip = true;
-      dragOffsetX = mx - (cx + cw / 2);
-      dragOffsetY = my - (cy + ch / 2);
-      clip.position = 'custom';
-      e.preventDefault();
+
+    if (lastSummaryRect) {
+      const { cx, cy, cw, ch } = lastSummaryRect;
+      if (mx >= cx && mx <= cx + cw && my >= cy && my <= cy + ch) {
+        dragTarget = 'summary';
+        dragOffsetX = mx - (cx + cw / 2);
+        dragOffsetY = my - (cy + ch / 2);
+        e.preventDefault();
+        return;
+      }
+    }
+    if (lastClipRect) {
+      const { clip, cx, cy, cw, ch } = lastClipRect;
+      if (mx >= cx && mx <= cx + cw && my >= cy && my <= cy + ch) {
+        dragTarget = 'clip';
+        dragOffsetX = mx - (cx + cw / 2);
+        dragOffsetY = my - (cy + ch / 2);
+        clip.position = 'custom';
+        e.preventDefault();
+      }
     }
   });
   window.addEventListener('mousemove', (e) => {
-    if (!isDraggingClip || !lastClipRect) return;
+    if (!dragTarget) return;
     const rect = canvas.getBoundingClientRect();
     const mx = e.clientX - rect.left - dragOffsetX;
     const my = e.clientY - rect.top - dragOffsetY;
-    lastClipRect.clip.xPct = Math.max(10, Math.min(90, (mx / rect.width) * 100));
-    lastClipRect.clip.yPct = Math.max(12, Math.min(88, (my / rect.height) * 100));
+    if (dragTarget === 'summary') {
+      state.summaryXPct = Math.max(15, Math.min(85, (mx / rect.width) * 100));
+      state.summaryYPct = Math.max(15, Math.min(88, (my / rect.height) * 100));
+    } else if (dragTarget === 'clip' && lastClipRect) {
+      lastClipRect.clip.xPct = Math.max(10, Math.min(90, (mx / rect.width) * 100));
+      lastClipRect.clip.yPct = Math.max(12, Math.min(88, (my / rect.height) * 100));
+    }
     renderAtSec(elapsedSec, true, 0.016);
   });
-  window.addEventListener('mouseup', () => { isDraggingClip = false; });
+  window.addEventListener('mouseup', () => { dragTarget = null; });
 
   function refreshSpeedProfile() {
-    if (state.routeTable) {
-      state.routeTable.speedProfile = buildSpeedCurve(state.routeTable);
-    }
+    if (state.routeTable) state.routeTable.speedProfile = buildSpeedCurve(state.routeTable);
   }
 
   async function buildAndPlay() {
@@ -1312,7 +1481,7 @@
       $('btn-play').textContent = '❚❚ Pause';
       cancelAnimationFrame(rafId);
       rafId = requestAnimationFrame(loop);
-      toast('✓ Route तैयार है — End में 3s Zoom Hold + Summary कार्ड सक्रिय!');
+      toast('✓ Route तैयार है — Photo Pins, Gradient Border & Big Confetti चालू!');
     } catch {
       toast('रास्ता नहीं मिला — Start/End लोकेशन चेक करें।');
     } finally {
@@ -1392,7 +1561,7 @@
     comp.height = outH;
     const compCtx = comp.getContext('2d', { alpha: false });
     const mapCanvas = map.getCanvas();
-    const fileBase = `mapstudio-step8-${state.vehicle}-${fps}fps-${startSec}s-to-${startSec + lenSec}s.mp4`;
+    const fileBase = `mapstudio-step9-${state.vehicle}-${fps}fps-${startSec}s-to-${startSec + lenSec}s.mp4`;
 
     try {
       const muxer = new Mp4Muxer.Muxer({
@@ -1488,7 +1657,38 @@
     URL.revokeObjectURL(url);
   }
 
-  // Wire UI Controls
+  // Photo Pin Uploads
+  $('start-pin-img').addEventListener('change', (e) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    const im = new Image();
+    im.onload = () => { state.start.pinImg = im; if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033); toast('✓ Start Photo Pin जुड़ गया!'); };
+    im.src = URL.createObjectURL(f);
+  });
+  $('end-pin-img').addEventListener('change', (e) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    const im = new Image();
+    im.onload = () => { state.end.pinImg = im; if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033); toast('✓ End Photo Pin जुड़ गया!'); };
+    im.src = URL.createObjectURL(f);
+  });
+  $('opt-pin-size').addEventListener('input', (e) => {
+    state.pinSize = Number(e.target.value);
+    $('val-pin-size').textContent = `${state.pinSize.toFixed(1)}x`;
+    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
+  });
+
+  // Border Controls
+  $('opt-border-style').addEventListener('change', (e) => {
+    state.borderStyle = e.target.value;
+    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
+  });
+  $('opt-border-width').addEventListener('input', (e) => {
+    state.borderWidth = Number(e.target.value);
+    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
+  });
+
+  // Vehicle Buttons
   document.querySelectorAll('.veh-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       document.querySelectorAll('.veh-btn').forEach((b) => b.classList.remove('active'));
@@ -1637,9 +1837,12 @@
     state.showSummary = e.target.checked;
     if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
   });
+  $('opt-end-confetti').addEventListener('change', (e) => {
+    state.showEndConfetti = e.target.checked;
+    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
+  });
   $('summary-title').addEventListener('input', (e) => { state.summaryTitle = e.target.value; });
   $('summary-text').addEventListener('input', (e) => { state.summaryText = e.target.value; });
-  $('summary-pos').addEventListener('change', (e) => { state.summaryPos = e.target.value; });
 
   $('btn-add-stop').addEventListener('click', () => {
     const total = state.routeTable ? state.routeTable.totalKm : 27;

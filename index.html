@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MapStudio Step 8 — Clean Dashboard, Lower Car Focus, End Summary Card & 3s Zoom Hold</title>
+  <title>MapStudio Step 9 — Photo Pins, Gradient Border, Glass Summary & Big End Confetti</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&family=Noto+Sans+Devanagari:wght@600;700;800&display=swap" rel="stylesheet" />
@@ -14,11 +14,11 @@
   <div class="app-shell">
     <aside class="panel">
       <div class="brand">
-        <span class="badge">STEP 8 • CLEAN TOP BAR • LOWER CAR • END SUMMARY</span>
+        <span class="badge">STEP 9 • PHOTO PINS • GRADIENT BORDER • END CONFETTI</span>
         <h1>MapStudio Content Engine</h1>
       </div>
 
-      <!-- 1. Locations -->
+      <!-- 1. Locations + Circular Photo Pins -->
       <div class="card">
         <label class="label">1. Initial Location (Start)</label>
         <div class="row">
@@ -26,6 +26,10 @@
           <button id="btn-pick-start" class="btn-chip active">📍 Pick</button>
         </div>
         <input id="start-name" type="text" value="जौनपुर शाही पुल" placeholder="Start नाम..." />
+        <label class="btn-chip" style="cursor:pointer; text-align:center;">
+          🖼️ Start Photo Pin लगाएँ (Optional)
+          <input id="start-pin-img" type="file" accept="image/*" class="hidden" />
+        </label>
       </div>
 
       <div class="card">
@@ -35,6 +39,14 @@
           <button id="btn-pick-end" class="btn-chip">📍 Pick</button>
         </div>
         <input id="end-name" type="text" value="गुजर ताल, जौनपुर" placeholder="End नाम..." />
+        <label class="btn-chip" style="cursor:pointer; text-align:center;">
+          🖼️ End Photo Pin लगाएँ (Optional)
+          <input id="end-pin-img" type="file" accept="image/*" class="hidden" />
+        </label>
+        <label class="slider-row" style="margin-top:2px;">
+          <span>Photo Pin Size: <strong id="val-pin-size">1.0x</strong></span>
+          <input id="opt-pin-size" type="range" min="0.7" max="1.8" step="0.1" value="1.0" />
+        </label>
       </div>
 
       <!-- 2. Moving Object / Vehicle Selector -->
@@ -61,7 +73,7 @@
         </label>
       </div>
 
-      <!-- 3. Orientation & Camera Mode -->
+      <!-- 3. Orientation, Camera Mode & Animated Video Border -->
       <div class="card">
         <label class="label">Video Orientation</label>
         <div class="seg">
@@ -77,9 +89,23 @@
           <input id="opt-compass" type="checkbox" checked disabled />
           <span>हल्का N-E-S-W कंपास (केवल North-Up में)</span>
         </label>
+        <div class="grid-2" style="margin-top:4px;">
+          <label class="mini-label">Frame Border Theme
+            <select id="opt-border-style">
+              <option value="cyan_gold" selected>Cyan → Gold</option>
+              <option value="sunset">Sunset Glow</option>
+              <option value="neon_green">Neon Green</option>
+              <option value="tricolor">Tricolor</option>
+              <option value="none">Off (No Border)</option>
+            </select>
+          </label>
+          <label class="mini-label">Border Width
+            <input id="opt-border-width" type="range" min="2" max="10" step="1" value="5" style="margin-top:6px;" />
+          </label>
+        </div>
       </div>
 
-      <!-- 4. Zoom, Tilt, Car Position & Speed Curve -->
+      <!-- 4. Zoom, Tilt, Car Position & Asymmetric Speed Curve -->
       <div class="card">
         <label class="check-row">
           <input id="opt-top-bar" type="checkbox" checked />
@@ -127,21 +153,21 @@
         </label>
       </div>
 
-      <!-- 5. End Journey Summary Card (Optional & Editable!) -->
+      <!-- 5. End Journey Summary Card (Glassmorphism + Drag + Big Confetti, NO Time!) -->
       <div class="card">
-        <label class="check-row">
-          <input id="opt-summary" type="checkbox" checked />
-          <span>🏁 End में Journey Summary बॉक्स दिखाएँ</span>
-        </label>
+        <div class="row-between">
+          <label class="check-row">
+            <input id="opt-summary" type="checkbox" checked />
+            <span>🏁 End Summary कार्ड</span>
+          </label>
+          <label class="check-row">
+            <input id="opt-end-confetti" type="checkbox" checked />
+            <span>🎉 End Confetti</span>
+          </label>
+        </div>
         <input id="summary-title" type="text" value="सफर पूरा हुआ!" placeholder="Summary टाइटल..." />
         <input id="summary-text" type="text" value="जौनपुर शाही पुल से गुजर ताल तक की यात्रा" placeholder="Summary लाइन लिखें..." />
-        <div class="grid-2">
-          <select id="summary-pos" title="Summary बॉक्स की जगह">
-            <option value="bottom" selected>Position: Bottom</option>
-            <option value="top">Position: Top</option>
-          </select>
-          <span class="hint" style="align-self:center;">लोकेशन ऊपर/बीच में साफ दिखेगी</span>
-        </div>
+        <small class="hint">अंतिम 3 सेकंड में प्रिव्यू पर रोककर कार्ड को <strong>माउस से ड्रैग</strong> कर सकते हैं।</small>
       </div>
 
       <!-- 6. Stops -->
@@ -150,7 +176,7 @@
           <label class="label">Stops (रंग, Confetti, Slow/Halt)</label>
           <button id="btn-add-stop" class="btn-chip">+ स्टॉप</button>
         </div>
-        <small class="hint">PiP के छोटे मैप में भी स्टॉप का छोटा डॉट दिखेगा!</small>
+        <small class="hint">स्टॉप से <strong>पहले</strong> स्लो होगा, पार होते ही तुरंत पिकअप लेगा!</small>
         <div id="stops-list" class="clips-list"></div>
       </div>
 
@@ -183,7 +209,7 @@
           <button id="btn-export" class="btn-export" style="flex:1;" disabled>⬇ Export MP4 (0s → 10s)</button>
           <button id="btn-stop-export" class="btn-stop hidden">⛔ Stop</button>
         </div>
-        <small id="exp-status" class="hint">सीधे <strong>.mp4</strong> फ़ाइल डाउनलोड होगी (Default 3s End Hold के साथ)।</small>
+        <small id="exp-status" class="hint">सीधे <strong>.mp4</strong> फ़ाइल डाउनलोड होगी (Border & Photo Pins के साथ)।</small>
       </div>
 
       <!-- 9. Playback -->
