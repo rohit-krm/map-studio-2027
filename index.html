@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MapStudio Step 11 — Initial Hooks, Exact Pin Landmarks & Premium Festive Confetti</title>
+  <title>MapStudio Step 12 — Collapsible UI, Happy Kids 3D Finale, Stop Coordinates &amp; Full-Screen Confetti</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Hind:wght@500;600;700&family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Devanagari:wght@500;600;700;800&family=Poppins:wght@500;600;700;800&display=swap" rel="stylesheet" />
@@ -14,313 +14,416 @@
   <div class="app-shell">
     <aside class="panel">
       <div class="brand">
-        <span class="badge">STEP 11 • HOOKS • EXACT PINS • DELUXE CONFETTI</span>
+        <span class="badge">STEP 12 • CLEAN UI • KIDS 3D FINALE • STOP COORDS</span>
         <h1>MapStudio Content Engine</h1>
       </div>
 
-      <!-- 1. Locations + Draggable Circular Photo Pins -->
-      <div class="card">
-        <label class="label">1. Initial Location (Start)</label>
-        <div class="row">
-          <input id="start-input" type="text" value="25.74944, 82.68494" placeholder="lat,lng या जगह का नाम..." />
-          <button id="btn-pick-start" class="btn-chip active">📍 Pick</button>
-        </div>
-        <input id="start-name" type="text" value="जौनपुर शाही पुल" placeholder="Start नाम..." />
-        <label class="btn-chip" style="cursor:pointer; text-align:center;">
-          🖼️ Start Photo Pin लगाएँ (Optional)
-          <input id="start-pin-img" type="file" accept="image/*" class="hidden" />
-        </label>
-      </div>
-
-      <div class="card">
-        <label class="label">2. Final Location (End)</label>
-        <div class="row">
-          <input id="end-input" type="text" value="25.96654, 82.65333" placeholder="lat,lng या जगह का नाम..." />
-          <button id="btn-pick-end" class="btn-chip">📍 Pick</button>
-        </div>
-        <input id="end-name" type="text" value="गुजर ताल, जौनपुर" placeholder="End नाम..." />
-        <label class="btn-chip" style="cursor:pointer; text-align:center;">
-          🖼️ End Photo Pin लगाएँ (Optional)
-          <input id="end-pin-img" type="file" accept="image/*" class="hidden" />
-        </label>
-        <label class="slider-row" style="margin-top:2px;">
-          <span>Photo Pin Size: <strong id="val-pin-size">1.0x</strong></span>
-          <input id="opt-pin-size" type="range" min="0.7" max="1.8" step="0.1" value="1.0" />
-        </label>
-        <small class="hint">टिप: प्रिव्यू में Photo Pin को माउस से पकड़कर सरका सकते हैं।</small>
-      </div>
-
-      <!-- 2. Moving Object / Vehicle Selector (Supports .GLB / .GLTF 3D Models!) -->
-      <div class="card">
-        <label class="label">3. Moving Object / 3D Model</label>
-        <div class="veh-grid">
-          <button class="veh-btn active" data-veh="car">🚗 SUV</button>
-          <button class="veh-btn" data-veh="santa">🎅 Santa</button>
-          <button class="veh-btn" data-veh="runner">🏃 Runner</button>
-          <button class="veh-btn" data-veh="bus">🚌 Bus</button>
-          <button class="veh-btn" data-veh="cycle">🚴 Cycle</button>
-          <button class="veh-btn" data-veh="custom">🧊 .GLB / Custom</button>
-        </div>
-        <div id="custom-veh-box" class="hidden" style="margin-top:4px;">
-          <label class="btn-chip" style="display:inline-block; cursor:pointer; width:100%; text-align:center; border-color:var(--accent); color:var(--accent);">
-            📤 .GLB / .GLTF / PNG / WebP / GIF अपलोड करें
-            <input id="custom-veh-file" type="file" accept=".glb,.gltf,model/gltf-binary,model/gltf+json,image/png,image/webp,image/svg+xml,image/gif" class="hidden" />
+      <!-- 1. Start & End Locations (Open by default for fast setup) -->
+      <details class="card-acc" open>
+        <summary class="acc-head">
+          <span>📍 1. Start &amp; End Locations</span>
+          <span class="acc-arrow">▾</span>
+        </summary>
+        <div class="acc-body">
+          <label class="label">Initial Location (Start)</label>
+          <div class="row">
+            <input id="start-input" type="text" value="25.74944, 82.68494" placeholder="lat,lng या जगह का नाम..." />
+            <button id="btn-pick-start" class="btn-chip active">📍 Pick</button>
+          </div>
+          <input id="start-name" type="text" value="जौनपुर शाही पुल" placeholder="Start नाम..." />
+          <label class="btn-chip" style="cursor:pointer; text-align:center;">
+            🖼️ Start Photo Pin (Optional)
+            <input id="start-pin-img" type="file" accept="image/*" class="hidden" />
           </label>
-          <div id="glb-controls" class="hidden" style="margin-top:6px; display:flex; flex-direction:column; gap:5px;">
+
+          <hr class="sep" />
+
+          <label class="label">Final Location (End)</label>
+          <div class="row">
+            <input id="end-input" type="text" value="25.96654, 82.65333" placeholder="lat,lng या जगह का नाम..." />
+            <button id="btn-pick-end" class="btn-chip">📍 Pick</button>
+          </div>
+          <input id="end-name" type="text" value="गुजर ताल, जौनपुर" placeholder="End नाम..." />
+          <label class="btn-chip" style="cursor:pointer; text-align:center;">
+            🖼️ End Photo Pin (Optional)
+            <input id="end-pin-img" type="file" accept="image/*" class="hidden" />
+          </label>
+          <label class="slider-row" style="margin-top:2px;">
+            <span>Photo Pin Size: <strong id="val-pin-size">1.0x</strong></span>
+            <input id="opt-pin-size" type="range" min="0.7" max="1.8" step="0.1" value="1.0" />
+          </label>
+        </div>
+      </details>
+
+      <!-- 2. Moving Object / 3D Model (Collapsed by default) -->
+      <details class="card-acc">
+        <summary class="acc-head">
+          <span>🧊 2. Moving Object / 3D Model</span>
+          <span class="acc-arrow">▾</span>
+        </summary>
+        <div class="acc-body">
+          <div class="veh-grid">
+            <button class="veh-btn active" data-veh="car">🚗 SUV</button>
+            <button class="veh-btn" data-veh="santa">🎅 Santa</button>
+            <button class="veh-btn" data-veh="runner">🏃 Runner</button>
+            <button class="veh-btn" data-veh="bus">🚌 Bus</button>
+            <button class="veh-btn" data-veh="cycle">🚴 Cycle</button>
+            <button class="veh-btn" data-veh="custom">🧊 .GLB / Custom</button>
+          </div>
+          <div id="custom-veh-box" class="hidden" style="margin-top:4px;">
+            <label class="btn-chip" style="display:inline-block; cursor:pointer; width:100%; text-align:center; border-color:var(--accent); color:var(--accent);">
+              📤 Santa / Chariot .GLB / PNG अपलोड करें
+              <input id="custom-veh-file" type="file" accept=".glb,.gltf,model/gltf-binary,model/gltf+json,image/png,image/webp,image/svg+xml,image/gif" class="hidden" />
+            </label>
+            <div id="glb-controls" class="hidden" style="margin-top:6px; display:flex; flex-direction:column; gap:5px;">
+              <div class="row">
+                <button id="btn-glb-rot" class="btn-chip" style="flex:1;">↻ Rotate 90° (Front ↑)</button>
+                <button id="btn-glb-anim" class="btn-chip active" style="flex:1;">▶ Anim ON</button>
+              </div>
+              <label class="slider-row">
+                <span>3D Anim Speed: <strong id="val-glb-speed">1.0x</strong></span>
+                <input id="opt-glb-speed" type="range" min="0.2" max="2.5" step="0.1" value="1.0" />
+              </label>
+            </div>
+            <small id="custom-veh-name" class="hint" style="display:block; margin-top:3px;"><strong>3D Object Studio</strong> से एक्सपोर्ट की गई <strong>.glb</strong> फ़ाइल सीधे अपलोड करें।</small>
+          </div>
+          <label class="slider-row" style="margin-top:2px;">
+            <span>Object Size (रास्ते में): <strong id="val-car-size">1.2x</strong></span>
+            <input id="opt-car-size" type="range" min="0.6" max="2.8" step="0.1" value="1.2" />
+          </label>
+          <label class="check-row">
+            <input id="opt-santa-on-car" type="checkbox" />
+            <span>🎅 Car के ऊपर Santa बैठाएँ (SUV mode में)</span>
+          </label>
+        </div>
+      </details>
+
+      <!-- 3. Initial Hook (High-Zoom + Realistic Jump + Smooth Zoom-Out) -->
+      <details class="card-acc acc-accent">
+        <summary class="acc-head">
+          <span>⚡ 3. Initial Hook (Zoom + Jump)</span>
+          <span class="acc-arrow">▾</span>
+        </summary>
+        <div class="acc-body">
+          <select id="opt-hook-mode">
+            <option value="sky_drop" selected>🚀 Realistic Jump &amp; Zoom-Out (आसमान से लैंडिंग)</option>
+            <option value="zoom_punch">🎥 High-Zoom Punch Reveal (क्लोज़-अप से ज़ूम-आउट)</option>
+            <option value="hero_spin">🌀 Hero 360° Spin &amp; Launch</option>
+            <option value="rev_launch">⚡ Spring Rev &amp; Launch</option>
+            <option value="none">Off (सीधे चलना शुरू)</option>
+          </select>
+          <label id="hook-zoom-row" class="slider-row">
+            <span>Start Hook Zoom (शुरुआती ज़ूम): <strong id="val-hook-zoom">16.6</strong></span>
+            <input id="opt-hook-zoom" type="range" min="14.0" max="18.0" step="0.2" value="16.6" />
+          </label>
+          <label id="hook-sec-row" class="slider-row">
+            <span>Hook Duration: <strong id="val-hook-sec">1.8s</strong></span>
+            <input id="opt-hook-sec" type="range" min="0.6" max="3.5" step="0.1" value="1.8" />
+          </label>
+          <small class="hint">वीडियो स्टार्ट लोकेशन पर हाई-ज़ूम से शुरू होकर स्प्रिंग जंप के साथ स्मूथ ज़ूम-आउट होगा।</small>
+        </div>
+      </details>
+
+      <!-- 4. NEW: End Finale, Happy Kids 3D Crowd & Full-Screen Confetti -->
+      <details class="card-acc acc-gold">
+        <summary class="acc-head">
+          <span>🎉 4. End Finale, Happy Kids 3D &amp; Confetti</span>
+          <span class="acc-arrow">▾</span>
+        </summary>
+        <div class="acc-body">
+          <label class="label" style="color:#fde047;">🧒 Happy Kids / Destination 3D Object</label>
+          <label class="btn-chip" style="display:inline-block; cursor:pointer; width:100%; text-align:center; border-color:#facc15; color:#fde047;">
+            📤 Happy Kids .GLB / PNG अपलोड करें
+            <input id="kids-file" type="file" accept=".glb,.gltf,model/gltf-binary,model/gltf+json,image/png,image/webp,image/gif" class="hidden" />
+          </label>
+          <small id="kids-file-name" class="hint">अपना <strong>mapstudio-happy_kids.glb</strong> यहाँ अपलोड करें।</small>
+
+          <div id="kids-controls" class="hidden" style="display:flex; flex-direction:column; gap:6px; margin-top:2px;">
+            <label class="check-row">
+              <input id="opt-show-kids" type="checkbox" checked />
+              <span>मंज़िल पर Happy Kids दिखाएँ</span>
+            </label>
             <div class="row">
-              <button id="btn-glb-rot" class="btn-chip" style="flex:1;">↻ Rotate 90° (Front ↑)</button>
-              <button id="btn-glb-anim" class="btn-chip active" style="flex:1;">▶ Anim ON</button>
+              <button id="btn-kids-rot" class="btn-chip" style="flex:1;">↻ Rotate 90°</button>
+              <button id="btn-kids-anim" class="btn-chip active" style="flex:1;">▶ Anim ON</button>
             </div>
             <label class="slider-row">
-              <span>3D Anim Speed: <strong id="val-glb-speed">1.0x</strong></span>
-              <input id="opt-glb-speed" type="range" min="0.2" max="2.5" step="0.1" value="1.0" />
+              <span>Kids Size (बड़ा/छोटा): <strong id="val-kids-size">2.0x</strong></span>
+              <input id="opt-kids-size" type="range" min="0.6" max="3.8" step="0.1" value="2.0" />
+            </label>
+            <label class="slider-row">
+              <span>Kids Anim Speed: <strong id="val-kids-speed">1.2x</strong></span>
+              <input id="opt-kids-speed" type="range" min="0.3" max="2.5" step="0.1" value="1.2" />
+            </label>
+            <label class="mini-label">कब दिखें? (Kids Visibility)
+              <select id="opt-kids-vis">
+                <option value="near" selected>पास आने से ही (Within 1.8 km + Finale)</option>
+                <option value="arrival">केवल पहुँचने पर (End Hold)</option>
+              </select>
+            </label>
+            <label class="mini-label">Kids Exact Location (Coordinates या Pick)
+              <div class="row">
+                <input id="kids-coords" type="text" class="lm-coords" placeholder="Auto = End Location (या lat, lng पेस्ट करें)" />
+                <button id="btn-pick-kids" class="btn-chip" title="मैप पर क्लिक करके बच्चों की जगह चुनें">📍 Pick</button>
+              </div>
+            </label>
+            <div class="row-between">
+              <small class="hint">टिप: प्रिव्यू में बच्चों को माउस से पकड़कर (Drag) भी खिसका सकते हैं।</small>
+              <button id="btn-reset-kids-pos" class="btn-chip">↺ Reset</button>
+            </div>
+          </div>
+
+          <hr class="sep" />
+
+          <label class="label" style="color:#4ade80;">🔍 End Hold &amp; Finale Zoom Control</label>
+          <label class="slider-row">
+            <span>End Hold Duration: <strong id="val-endhold">5.0s</strong></span>
+            <input id="opt-endhold" type="range" min="0" max="10" step="0.5" value="5" />
+          </label>
+          <label class="slider-row">
+            <span>End Map Zoom (पहुँचने के बाद ज़ूम): <strong id="val-end-zoom">16.8</strong></span>
+            <input id="opt-end-zoom" type="range" min="13.5" max="18.0" step="0.2" value="16.8" />
+          </label>
+          <label class="slider-row">
+            <span>End Santa/Object Scale (फ़िनाले साइज़): <strong id="val-end-santa">1.5x</strong></span>
+            <input id="opt-end-santa" type="range" min="1.0" max="2.8" step="0.1" value="1.5" />
+          </label>
+
+          <hr class="sep" />
+
+          <div class="row-between">
+            <label class="check-row">
+              <input id="opt-summary" type="checkbox" checked />
+              <span>🏁 End Summary कार्ड</span>
+            </label>
+            <label class="check-row">
+              <input id="opt-end-confetti" type="checkbox" checked />
+              <span>🎉 Full Confetti</span>
             </label>
           </div>
-          <small id="custom-veh-name" class="hint" style="display:block; margin-top:3px;"><strong>3D Object Studio</strong> से एक्सपोर्ट की गई एनिमेटेड <strong>.glb</strong> फ़ाइल सीधे अपलोड करें!</small>
-        </div>
-        <label class="check-row" style="margin-top:2px;">
-          <input id="opt-santa-on-car" type="checkbox" />
-          <span>🎅 Car के ऊपर Santa बैठाएँ (SUV mode में)</span>
-        </label>
-      </div>
-
-      <!-- 3. NEW: Initial Attention-Grabbing Hook -->
-      <div class="card card-accent">
-        <label class="label">⚡ 4. Initial Hook (शुरुआती अटेंशन हुक)</label>
-        <select id="opt-hook-mode">
-          <option value="sky_drop" selected>🚀 Sky Drop + Spring Bounce (आसमान से गिरना)</option>
-          <option value="zoom_punch">🎥 Zoom-Punch Reveal (ज़ूम-इन से ज़ूम-आउट)</option>
-          <option value="hero_spin">🌀 Hero 360° Spin (360° घूमकर टेक-ऑफ़)</option>
-          <option value="rev_launch">⚡ Rev &amp; Launch (स्प्रिंग टेक-ऑफ़)</option>
-          <option value="none">Off (सीधे चलना शुरू)</option>
-        </select>
-        <label id="hook-sec-row" class="slider-row">
-          <span>Hook Duration: <strong id="val-hook-sec">1.5s</strong></span>
-          <input id="opt-hook-sec" type="range" min="0.6" max="3.0" step="0.1" value="1.5" />
-        </label>
-        <small class="hint">पहले 1.5s में ही ज़ूम + स्प्रिंग इफ़ेक्ट से व्यूअर का ध्यान खींचेगा।</small>
-      </div>
-
-      <!-- 4. Orientation, Camera Mode & Wave Gradient Border -->
-      <div class="card">
-        <label class="label">Video Orientation</label>
-        <div class="seg">
-          <button id="ori-vertical" class="seg-btn active">📱 Vertical (9:16)</button>
-          <button id="ori-horizontal" class="seg-btn">🖥️ Horizontal (16:9)</button>
-        </div>
-        <label class="label" style="margin-top:4px;">Camera Mode (दिशा)</label>
-        <div class="seg">
-          <button id="cam-follow" class="seg-btn active">🚁 Drone Follow</button>
-          <button id="cam-north" class="seg-btn">🧭 North-Up (Fixed)</button>
-        </div>
-        <label id="compass-row" class="check-row disabled-row" style="margin-top:2px;">
-          <input id="opt-compass" type="checkbox" checked disabled />
-          <span>हल्का N-E-S-W कंपास (केवल North-Up में)</span>
-        </label>
-        <div class="grid-2" style="margin-top:4px;">
-          <label class="mini-label">Wave Border Theme
-            <select id="opt-border-style">
-              <option value="cyan_gold" selected>Cyan → Gold Wave</option>
-              <option value="sunset">Sunset Wave</option>
-              <option value="neon_green">Neon Green Wave</option>
-              <option value="tricolor">Tricolor Wave</option>
-              <option value="none">Off (No Border)</option>
+          <label class="mini-label">Confetti Celebration Theme (Full Screen Multi-Wave)
+            <select id="opt-confetti-theme">
+              <option value="festive_deluxe" selected>🎁 Festive Deluxe (Gifts + Flowers + Foil)</option>
+              <option value="flowers_gold">🌸 Royal Flowers &amp; Gold Foil</option>
+              <option value="neon_party">✨ Neon Foil &amp; Stars</option>
             </select>
           </label>
-          <label class="mini-label">Border Width
-            <input id="opt-border-width" type="range" min="2" max="10" step="1" value="5" style="margin-top:6px;" />
-          </label>
+          <input id="summary-title" type="text" value="सफर पूरा हुआ!" placeholder="Summary टाइटल..." />
+          <input id="summary-text" type="text" value="जौनपुर शाही पुल से गुजर ताल तक की यात्रा" placeholder="Summary लाइन लिखें..." />
         </div>
-      </div>
+      </details>
 
-      <!-- 5. UPGRADED: Nearby Places (Exact Pin-Point, Double-Click, Auto-Fetch, Font & Visibility Control) -->
-      <div class="card card-landmarks">
-        <div class="row-between">
-          <label class="label">📍 Nearby Places (खास जगहें)</label>
-          <div class="row" style="gap:4px;">
-            <button id="btn-auto-landmarks" class="btn-chip" title="रूट के आस-पास की जगहें अपने आप लाएँ">✨ Auto</button>
-            <button id="btn-add-landmark" class="btn-chip active">+ जगह</button>
+      <!-- 5. Stops (With Exact Coordinates + Map Pick + Auto-Snap!) -->
+      <details class="card-acc acc-green">
+        <summary class="acc-head">
+          <span>🚩 5. Stops (Exact Coords / Pick / KM)</span>
+          <span class="acc-arrow">▾</span>
+        </summary>
+        <div class="acc-body">
+          <div class="row-between">
+            <small class="hint">Coordinates पेस्ट करें या 📍 Pick से मैप पर चुनें।</small>
+            <button id="btn-add-stop" class="btn-chip active">+ स्टॉप</button>
           </div>
+          <div id="stops-list" class="clips-list"></div>
         </div>
-        <label class="check-row">
-          <input id="opt-show-landmarks" type="checkbox" checked />
-          <span>मैप पर खास जगहों के नाम दिखाएँ</span>
-        </label>
-        <label class="check-row">
-          <input id="opt-dblclick-pin" type="checkbox" checked />
-          <span>🎯 Map पर Double-Click = Exact Pin जोड़ें</span>
-        </label>
-        <small class="hint">मैप को कहीं भी ड्रैग करें और <strong>Double-Click</strong> करें — पिन वहीं लग जाएगी! पिन को खींचकर (Drag) या Coordinates डालकर भी सेट कर सकते हैं।</small>
+      </details>
 
-        <div class="grid-2" style="margin-top:2px;">
-          <label class="mini-label">Font Family
-            <select id="opt-lm-font">
-              <option value="Noto Sans Devanagari" selected>Noto Sans (Hindi)</option>
-              <option value="Hind">Hind (Bold Hindi)</option>
-              <option value="Poppins">Poppins (Modern)</option>
-              <option value="Inter">Inter (Minimal)</option>
-            </select>
-          </label>
-          <label class="mini-label">Label Style
-            <select id="opt-lm-style">
-              <option value="halo" selected>Clean Halo Glow</option>
-              <option value="pill">Dark Glass Pill</option>
-              <option value="gold">Royal Gold Badge</option>
-            </select>
-          </label>
-        </div>
-
-        <div class="grid-2" style="align-items:center;">
-          <label class="slider-row" style="font-size:10.5px;">
-            <span>Font Size: <strong id="val-lm-size">12px</strong></span>
-            <input id="opt-lm-size" type="range" min="9" max="24" step="1" value="12" />
-          </label>
-          <label class="mini-label">Text Color
+      <!-- 6. Nearby Places (Exact Pin-Point, Double-Click, Auto-Fetch, Font & Visibility) -->
+      <details class="card-acc acc-purple">
+        <summary class="acc-head">
+          <span>🗺️ 6. Nearby Places (खास जगहें)</span>
+          <span class="acc-arrow">▾</span>
+        </summary>
+        <div class="acc-body">
+          <div class="row-between">
+            <label class="check-row">
+              <input id="opt-show-landmarks" type="checkbox" checked />
+              <span>मैप पर नाम दिखाएँ</span>
+            </label>
             <div class="row" style="gap:4px;">
-              <input id="opt-lm-color" type="color" value="#ffffff" style="width:36px; height:26px; padding:1px; border-radius:6px; background:var(--input); border:1px solid var(--border); cursor:pointer;" />
-              <span id="val-lm-color" class="hint">#ffffff</span>
+              <button id="btn-auto-landmarks" class="btn-chip" title="रूट के आस-पास की जगहें अपने आप लाएँ">✨ Auto</button>
+              <button id="btn-add-landmark" class="btn-chip active">+ जगह</button>
             </div>
-          </label>
-        </div>
-
-        <div class="grid-2">
-          <label class="mini-label">कब दिखे? (Visibility)
-            <select id="opt-lm-vis">
-              <option value="always" selected>हमेशा दिखें (Always)</option>
-              <option value="proximity">पास आने पर (Auto-Fade)</option>
-            </select>
-          </label>
-          <label id="lm-radius-row" class="slider-row disabled-row" style="font-size:10.5px;">
-            <span>Show Range: <strong id="val-lm-radius">2.5 km</strong></span>
-            <input id="opt-lm-radius" type="range" min="0.5" max="6.0" step="0.5" value="2.5" />
-          </label>
-        </div>
-
-        <div id="landmarks-list" class="clips-list"></div>
-      </div>
-
-      <!-- 6. Zoom, Tilt, Car Position & Asymmetric Speed Curve -->
-      <div class="card">
-        <label class="check-row">
-          <input id="opt-top-bar" type="checkbox" checked />
-          <span>📍 टॉप Road Dashboard (Start → End)</span>
-        </label>
-        <label class="check-row">
-          <input id="opt-dyn-zoom" type="checkbox" checked />
-          <span>Dynamic Zoom-In (मोड़/रेंज पर स्मूद ज़ूम)</span>
-        </label>
-        <label class="slider-row">
-          <span>Base Zoom: <strong id="val-zoom">14.2</strong></span>
-          <input id="opt-zoom" type="range" min="11" max="16.5" step="0.2" value="14.2" />
-        </label>
-        <label class="slider-row">
-          <span>Tilt (3D झुकाव 0°–70°): <strong id="val-tilt">50°</strong></span>
-          <input id="opt-tilt" type="range" min="0" max="70" step="5" value="50" />
-        </label>
-        <label class="slider-row">
-          <span>Object Size: <strong id="val-car-size">1.0x</strong></span>
-          <input id="opt-car-size" type="range" min="0.6" max="2.5" step="0.1" value="1.0" />
-        </label>
-        <label class="slider-row">
-          <span>Car Position (नीचे ↔ ऊपर): <strong id="val-car-offset">62%</strong></span>
-          <input id="opt-car-offset" type="range" min="50" max="74" step="2" value="62" />
-        </label>
-        <label class="slider-row">
-          <span>Total Route Duration: <strong id="val-duration">24s</strong></span>
-          <input id="opt-duration" type="range" min="10" max="90" step="1" value="24" />
-        </label>
-        <label class="check-row">
-          <input id="opt-slow-start" type="checkbox" checked />
-          <span>Slow Start Pickup (धीरे-धीरे स्पीड पकड़े)</span>
-        </label>
-        <label id="pickup-row" class="slider-row">
-          <span>Start Pickup Time: <strong id="val-pickup">1.5s</strong></span>
-          <input id="opt-pickup" type="range" min="0" max="4" step="0.5" value="1.5" />
-        </label>
-        <label class="check-row">
-          <input id="opt-turn-slow" type="checkbox" checked />
-          <span>मोड़ व मंज़िल पर स्वाभाविक धीमापन (Brake Lights)</span>
-        </label>
-        <label class="slider-row">
-          <span>End Zoom Hold (Default 3s): <strong id="val-endhold">3s</strong></span>
-          <input id="opt-endhold" type="range" min="0" max="8" step="0.5" value="3" />
-        </label>
-      </div>
-
-      <!-- 7. End Journey Summary Card & Premium Confetti -->
-      <div class="card">
-        <div class="row-between">
+          </div>
           <label class="check-row">
-            <input id="opt-summary" type="checkbox" checked />
-            <span>🏁 End Summary कार्ड</span>
+            <input id="opt-dblclick-pin" type="checkbox" checked />
+            <span>🎯 Map पर Double-Click = Exact Pin जोड़ें</span>
+          </label>
+          <div class="grid-2">
+            <label class="mini-label">Font Family
+              <select id="opt-lm-font">
+                <option value="Noto Sans Devanagari" selected>Noto Sans (Hindi)</option>
+                <option value="Hind">Hind (Bold Hindi)</option>
+                <option value="Poppins">Poppins (Modern)</option>
+                <option value="Inter">Inter (Minimal)</option>
+              </select>
+            </label>
+            <label class="mini-label">Label Style
+              <select id="opt-lm-style">
+                <option value="halo" selected>Clean Halo Glow</option>
+                <option value="pill">Dark Glass Pill</option>
+                <option value="gold">Royal Gold Badge</option>
+              </select>
+            </label>
+          </div>
+          <div class="grid-2" style="align-items:center;">
+            <label class="slider-row" style="font-size:10.5px;">
+              <span>Font Size: <strong id="val-lm-size">12px</strong></span>
+              <input id="opt-lm-size" type="range" min="9" max="24" step="1" value="12" />
+            </label>
+            <label class="mini-label">Text Color
+              <div class="row" style="gap:4px;">
+                <input id="opt-lm-color" type="color" value="#ffffff" style="width:36px; height:26px; padding:1px; border-radius:6px; background:var(--input); border:1px solid var(--border); cursor:pointer;" />
+                <span id="val-lm-color" class="hint">#ffffff</span>
+              </div>
+            </label>
+          </div>
+          <div class="grid-2">
+            <label class="mini-label">कब दिखे? (Visibility)
+              <select id="opt-lm-vis">
+                <option value="always" selected>हमेशा दिखें (Always)</option>
+                <option value="proximity">पास आने पर (Auto-Fade)</option>
+              </select>
+            </label>
+            <label id="lm-radius-row" class="slider-row disabled-row" style="font-size:10.5px;">
+              <span>Show Range: <strong id="val-lm-radius">2.5 km</strong></span>
+              <input id="opt-lm-radius" type="range" min="0.5" max="6.0" step="0.5" value="2.5" />
+            </label>
+          </div>
+          <div id="landmarks-list" class="clips-list"></div>
+        </div>
+      </details>
+
+      <!-- 7. Camera, Zoom, Speed & Orientation -->
+      <details class="card-acc">
+        <summary class="acc-head">
+          <span>🎥 7. Camera, Zoom, Speed &amp; Border</span>
+          <span class="acc-arrow">▾</span>
+        </summary>
+        <div class="acc-body">
+          <label class="label">Video Orientation</label>
+          <div class="seg">
+            <button id="ori-vertical" class="seg-btn active">📱 Vertical (9:16)</button>
+            <button id="ori-horizontal" class="seg-btn">🖥️ Horizontal (16:9)</button>
+          </div>
+          <label class="label" style="margin-top:2px;">Camera Mode (दिशा)</label>
+          <div class="seg">
+            <button id="cam-follow" class="seg-btn active">🚁 Drone Follow</button>
+            <button id="cam-north" class="seg-btn">🧭 North-Up (Fixed)</button>
+          </div>
+          <label id="compass-row" class="check-row disabled-row">
+            <input id="opt-compass" type="checkbox" checked disabled />
+            <span>हल्का N-E-S-W कंपास (केवल North-Up में)</span>
+          </label>
+          <div class="grid-2">
+            <label class="mini-label">Wave Border Theme
+              <select id="opt-border-style">
+                <option value="cyan_gold" selected>Cyan → Gold Wave</option>
+                <option value="sunset">Sunset Wave</option>
+                <option value="neon_green">Neon Green Wave</option>
+                <option value="tricolor">Tricolor Wave</option>
+                <option value="none">Off (No Border)</option>
+              </select>
+            </label>
+            <label class="mini-label">Border Width
+              <input id="opt-border-width" type="range" min="2" max="10" step="1" value="5" style="margin-top:6px;" />
+            </label>
+          </div>
+          <hr class="sep" />
+          <label class="check-row">
+            <input id="opt-top-bar" type="checkbox" checked />
+            <span>📍 टॉप Road Dashboard (Start → End)</span>
           </label>
           <label class="check-row">
-            <input id="opt-end-confetti" type="checkbox" checked />
-            <span>🎉 End Confetti</span>
+            <input id="opt-dyn-zoom" type="checkbox" checked />
+            <span>Dynamic Zoom-In (मोड़/रेंज पर स्मूद ज़ूम)</span>
+          </label>
+          <label class="slider-row">
+            <span>Base Zoom: <strong id="val-zoom">14.2</strong></span>
+            <input id="opt-zoom" type="range" min="11" max="16.5" step="0.2" value="14.2" />
+          </label>
+          <label class="slider-row">
+            <span>Tilt (3D झुकाव 0°–70°): <strong id="val-tilt">50°</strong></span>
+            <input id="opt-tilt" type="range" min="0" max="70" step="5" value="50" />
+          </label>
+          <label class="slider-row">
+            <span>Car Position (नीचे ↔ ऊपर): <strong id="val-car-offset">62%</strong></span>
+            <input id="opt-car-offset" type="range" min="50" max="74" step="2" value="62" />
+          </label>
+          <label class="slider-row">
+            <span>Total Route Duration: <strong id="val-duration">24s</strong></span>
+            <input id="opt-duration" type="range" min="10" max="90" step="1" value="24" />
+          </label>
+          <label class="check-row">
+            <input id="opt-slow-start" type="checkbox" checked />
+            <span>Slow Start Pickup (धीरे-धीरे स्पीड पकड़े)</span>
+          </label>
+          <label id="pickup-row" class="slider-row">
+            <span>Start Pickup Time: <strong id="val-pickup">1.5s</strong></span>
+            <input id="opt-pickup" type="range" min="0" max="4" step="0.5" value="1.5" />
+          </label>
+          <label class="check-row">
+            <input id="opt-turn-slow" type="checkbox" checked />
+            <span>मोड़ व मंज़िल पर स्वाभाविक धीमापन (Brake Lights)</span>
           </label>
         </div>
-        <label class="mini-label">Confetti Celebration Theme
-          <select id="opt-confetti-theme">
-            <option value="festive_deluxe" selected>🎁 Festive Deluxe (Gifts + Flowers + Foil)</option>
-            <option value="flowers_gold">🌸 Royal Flowers &amp; Gold Foil</option>
-            <option value="neon_party">✨ Neon Foil &amp; Stars</option>
-          </select>
-        </label>
-        <input id="summary-title" type="text" value="सफर पूरा हुआ!" placeholder="Summary टाइटल..." />
-        <input id="summary-text" type="text" value="जौनपुर शाही पुल से गुजर ताल तक की यात्रा" placeholder="Summary लाइन लिखें..." />
-      </div>
+      </details>
 
-      <!-- 8. Stops -->
-      <div class="card">
-        <div class="row-between">
-          <label class="label">Stops (रंग, Confetti, Slow/Halt)</label>
-          <button id="btn-add-stop" class="btn-chip">+ स्टॉप</button>
+      <!-- 8. In-Video Clips / Photos -->
+      <details class="card-acc">
+        <summary class="acc-head">
+          <span>🎬 8. In-Video Clips / Photos</span>
+          <span class="acc-arrow">▾</span>
+        </summary>
+        <div class="acc-body">
+          <div class="row-between">
+            <small class="hint">रूट के बीच फोटो या वीडियो क्लिप जोड़ें।</small>
+            <button id="btn-add-clip" class="btn-chip">+ क्लिप रेंज</button>
+          </div>
+          <div id="clips-list" class="clips-list"></div>
         </div>
-        <div id="stops-list" class="clips-list"></div>
-      </div>
+      </details>
 
-      <!-- 9. In-Video Clips / Photos -->
-      <div class="card">
-        <div class="row-between">
-          <label class="label">In-Video Clips / Photos</label>
-          <button id="btn-add-clip" class="btn-chip">+ क्लिप रेंज</button>
+      <!-- 9. Direct MP4 Export Control -->
+      <details class="card-acc">
+        <summary class="acc-head">
+          <span>⬇ 9. Direct MP4 Export (30 / 60 FPS)</span>
+          <span class="acc-arrow">▾</span>
+        </summary>
+        <div class="acc-body">
+          <div class="seg" style="margin-bottom:2px;">
+            <button id="fps-30" class="seg-btn active">30 FPS (Fast)</button>
+            <button id="fps-60" class="seg-btn">60 FPS (Ultra Smooth)</button>
+          </div>
+          <div class="grid-2">
+            <label class="mini-label">Start (sec)
+              <input id="exp-start" type="number" min="0" max="110" step="1" value="0" />
+            </label>
+            <label class="mini-label">Length (sec)
+              <input id="exp-length" type="number" min="2" max="110" step="1" value="31" />
+            </label>
+          </div>
+          <div class="row">
+            <button id="btn-export" class="btn-export" style="flex:1;" disabled>⬇ Export MP4</button>
+            <button id="btn-stop-export" class="btn-stop hidden">⛔ Stop</button>
+          </div>
+          <small id="exp-status" class="hint">सीधे <strong>.mp4</strong> फ़ाइल डाउनलोड होगी।</small>
         </div>
-        <div id="clips-list" class="clips-list"></div>
-      </div>
+      </details>
 
-      <!-- 10. Direct MP4 Export Control -->
-      <div class="card">
-        <label class="label">Direct MP4 Export (WebCodecs H.264)</label>
-        <div class="seg" style="margin-bottom:2px;">
-          <button id="fps-30" class="seg-btn active">30 FPS (Fast)</button>
-          <button id="fps-60" class="seg-btn">60 FPS (Ultra Smooth)</button>
-        </div>
-        <div class="grid-2">
-          <label class="mini-label">Start (sec)
-            <input id="exp-start" type="number" min="0" max="105" step="1" value="0" />
-          </label>
-          <label class="mini-label">Length (sec)
-            <input id="exp-length" type="number" min="2" max="105" step="1" value="10" />
-          </label>
-        </div>
+      <!-- Always-Visible Playback Footer -->
+      <div class="playback-box">
+        <button id="btn-build" class="btn-primary">🚗 Route बनाएँ &amp; Play करें</button>
         <div class="row">
-          <button id="btn-export" class="btn-export" style="flex:1;" disabled>⬇ Export MP4 (0s → 10s)</button>
-          <button id="btn-stop-export" class="btn-stop hidden">⛔ Stop</button>
+          <button id="btn-play" class="btn-secondary" disabled>❚❚ Pause</button>
+          <button id="btn-replay" class="btn-secondary" disabled>↻ Replay</button>
         </div>
-        <small id="exp-status" class="hint">सीधे <strong>.mp4</strong> फ़ाइल डाउनलोड होगी।</small>
+        <div class="meta-bar">
+          <span id="dist-text">दूरी: -- km</span>
+          <span id="prog-text">0.0s / 30.8s</span>
+        </div>
+        <input id="scrubber" type="range" min="0" max="1000" value="0" disabled />
       </div>
-
-      <!-- 11. Playback -->
-      <button id="btn-build" class="btn-primary">🚗 Route बनाएँ &amp; Play करें</button>
-      <div class="row">
-        <button id="btn-play" class="btn-secondary" disabled>❚❚ Pause</button>
-        <button id="btn-replay" class="btn-secondary" disabled>↻ Replay</button>
-      </div>
-      <div class="meta-bar">
-        <span id="dist-text">दूरी: -- km</span>
-        <span id="prog-text">0.0s / 28.5s</span>
-      </div>
-      <input id="scrubber" type="range" min="0" max="1000" value="0" disabled />
     </aside>
 
     <!-- Right Stage -->
