@@ -7,17 +7,16 @@
     pickTarget: 'start',
     orientation: 'vertical',
     cameraMode: 'follow',      // 'follow' | 'north'
-    showCompass: true,         // active ONLY when cameraMode === 'north'
-    boardStyle: 'green',       // 'green' | 'yellow' | 'pill'
+    showCompass: true,         // active ONLY in North-Up
     dynamicZoom: true,
     zoom: 14.2,
     tilt: 50,                  // 0 - 70°
+    carSize: 1.0,              // 0.6 - 2.0
     durationSec: 24,
-    endHoldSec: 0,             // smooth zoom hold at destination
-    includeAudio: true,
+    endHoldSec: 0,
     expStartSec: 0,
     expLengthSec: 10,
-    stops: [],                 // { id, name, km }
+    stops: [],                 // { id, name, km, color: 'green'|'yellow'|'blue'|'red'|'pill' }
     clips: [],                 // { id, startKm, endKm, label, position, sizePct, pipCorner, type, url, mediaDurSec, imgEl, videoEl }
     routeTable: null
   };
@@ -70,7 +69,27 @@
   function angleDiff(a, b) { return Math.abs(((b - a + 540) % 360) - 180); }
   function lerpAngle(a, b, t) { return (a + (((b - a + 540) % 360) - 180) * t + 360) % 360; }
 
-  function buildTable(coords) {
+  // Chaikin's Corner-Cutting Algorithm: rounds sharp 90° map corners into smooth highway curves!
+  function smoothRouteCorners(rawCoords, iterations = 2) {
+    if (!Array.isArray(rawCoords) || rawCoords.length < 3) return rawCoords;
+    let pts = rawCoords.slice();
+    for (let it = 0; it < iterations; it++) {
+      const next = [pts[0]];
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        const q = [a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25];
+        const r = [a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75];
+        next.push(q, r);
+      }
+      next.push(pts[pts.length - 1]);
+      pts = next;
+    }
+    return pts;
+  }
+
+  function buildTable(rawCoords) {
+    const coords = smoothRouteCorners(rawCoords, 2);
     const cumKm = [0];
     for (let i = 1; i < coords.length; i++) {
       cumKm.push(cumKm[i - 1] + haversineKm(coords[i - 1][1], coords[i - 1][0], coords[i][1], coords[i][0]));
@@ -80,13 +99,14 @@
     );
     bearings[coords.length - 1] = bearings[coords.length - 2] || 0;
     const totalKm = Math.max(0.05, cumKm[cumKm.length - 1]);
+
     const turns = [];
-    const step = Math.max(1, Math.floor(coords.length / 180));
+    const step = Math.max(1, Math.floor(coords.length / 200));
     for (let i = step; i < coords.length - step; i += step) {
       const b1 = bearingDeg(coords[i - step][0], coords[i - step][1], coords[i][0], coords[i][1]);
       const b2 = bearingDeg(coords[i][0], coords[i][1], coords[i + step][0], coords[i + step][1]);
       const diff = angleDiff(b1, b2);
-      if (diff >= 30) turns.push({ km: cumKm[i], sev: Math.min(1, (diff - 30) / 55) });
+      if (diff >= 28) turns.push({ km: cumKm[i], sev: Math.min(1, (diff - 28) / 55) });
     }
     return { coords, cumKm, bearings, totalKm, turns };
   }
@@ -110,6 +130,15 @@
       bearing: lerpAngle(bearings[lo], bearings[hi], t),
       idx: lo
     };
+  }
+
+  // Smooth look-ahead bearing eliminates sudden camera jerks at bends!
+  function getLookAheadBearing(table, km) {
+    const lookKm = Math.min(0.45, Math.max(0.15, table.totalKm * 0.025));
+    const pNow = sampleAt(table, km);
+    const pFar = sampleAt(table, Math.min(table.totalKm, km + lookKm));
+    if (haversineKm(pNow.lat, pNow.lng, pFar.lat, pFar.lng) < 0.01) return pNow.bearing;
+    return bearingDeg(pNow.lng, pNow.lat, pFar.lng, pFar.lat);
   }
 
   function sliceCoords(table, endKm) {
@@ -158,6 +187,7 @@
     map = new maplibregl.Map({
       container: 'map',
       maxPitch: 70,
+      preserveDrawingBuffer: true,
       style: {
         version: 8,
         sources: {
@@ -233,20 +263,26 @@
       type: 'geojson',
       data: { type: 'Feature', geometry: { type: 'LineString', coordinates: [state.routeTable.coords[0], state.routeTable.coords[0]] }, properties: {} }
     });
+    // Realistic Highway Road: Shoulder + Dark Asphalt + Center White Dashed Lane Strip!
     map.addLayer({
-      id: 'route-casing', type: 'line', source: 'route-full',
+      id: 'route-shoulder', type: 'line', source: 'route-full',
       layout: { 'line-join': 'round', 'line-cap': 'round' },
-      paint: { 'line-color': '#ffffff', 'line-width': 9, 'line-opacity': 0.85 }
+      paint: { 'line-color': '#f8fafc', 'line-width': 13, 'line-opacity': 0.9 }
     });
     map.addLayer({
-      id: 'route-core', type: 'line', source: 'route-full',
+      id: 'route-asphalt', type: 'line', source: 'route-full',
       layout: { 'line-join': 'round', 'line-cap': 'round' },
-      paint: { 'line-color': '#0f172a', 'line-width': 6 }
+      paint: { 'line-color': '#1e293b', 'line-width': 9.5 }
+    });
+    map.addLayer({
+      id: 'route-dash', type: 'line', source: 'route-full',
+      layout: { 'line-join': 'round', 'line-cap': 'butt' },
+      paint: { 'line-color': '#f8fafc', 'line-width': 1.8, 'line-dasharray': [2.5, 2.5], 'line-opacity': 0.85 }
     });
     map.addLayer({
       id: 'route-done-line', type: 'line', source: 'route-done',
       layout: { 'line-join': 'round', 'line-cap': 'round' },
-      paint: { 'line-color': '#22c55e', 'line-width': 5.5 }
+      paint: { 'line-color': '#22c55e', 'line-width': 6, 'line-opacity': 0.72 }
     });
   }
 
@@ -262,9 +298,16 @@
           <span>🚩 Stop #${idx + 1}</span>
           <button class="btn-x">✕</button>
         </div>
-        <div class="grid-2">
-          <input type="text" class="st-name" value="${st.name}" placeholder="स्टॉप नाम..." />
+        <div class="grid-3">
+          <input type="text" class="st-name" value="${st.name}" placeholder="नाम..." />
           <input type="number" class="st-km" step="0.5" min="0.2" max="${maxKm.toFixed(1)}" value="${st.km}" title="KM" />
+          <select class="st-color" title="बोर्ड कलर">
+            <option value="green" ${st.color === 'green' ? 'selected' : ''}>Green</option>
+            <option value="yellow" ${st.color === 'yellow' ? 'selected' : ''}>Yellow</option>
+            <option value="blue" ${st.color === 'blue' ? 'selected' : ''}>Blue</option>
+            <option value="red" ${st.color === 'red' ? 'selected' : ''}>Red</option>
+            <option value="pill" ${st.color === 'pill' ? 'selected' : ''}>Pill</option>
+          </select>
         </div>
       `;
       div.querySelector('.btn-x').addEventListener('click', () => {
@@ -275,6 +318,7 @@
       div.querySelector('.st-km').addEventListener('input', (e) => {
         st.km = Math.max(0.1, Math.min(maxKm, parseFloat(e.target.value) || 0.5));
       });
+      div.querySelector('.st-color').addEventListener('change', (e) => { st.color = e.target.value; });
       list.appendChild(div);
     });
   }
@@ -285,12 +329,11 @@
     const slotSec = (rangeKm / totalKm) * state.durationSec;
     if (clip.type === 'video' && clip.mediaDurSec > 0) {
       if (clip.mediaDurSec > slotSec) {
-        const leftover = (clip.mediaDurSec - slotSec).toFixed(1);
-        return `1.0x स्पीड पर ${slotSec.toFixed(1)}s चलेगा (${leftover}s कट होगा)`;
+        return `1.0x पर ${slotSec.toFixed(1)}s चलेगा (${(clip.mediaDurSec - slotSec).toFixed(1)}s कट)`;
       }
-      return `1.0x स्पीड पर पूरा ${clip.mediaDurSec.toFixed(1)}s चलेगा (स्लॉट ${slotSec.toFixed(1)}s)`;
+      return `1.0x पर पूरा ${clip.mediaDurSec.toFixed(1)}s चलेगा`;
     }
-    return `टाइमलाइन स्लॉट: ${slotSec.toFixed(1)}s (${clip.startKm.toFixed(1)}–${clip.endKm.toFixed(1)} km)`;
+    return `स्लॉट: ${slotSec.toFixed(1)}s (${clip.startKm.toFixed(1)}–${clip.endKm.toFixed(1)} km)`;
   }
 
   function renderClipsList() {
@@ -317,14 +360,14 @@
         <div class="clip-suggestion">${getClipTimingSuggestion(clip)}</div>
         <div class="grid-2">
           <select class="c-pos" title="Screen Position">
-            <option value="center" ${clip.position === 'center' ? 'selected' : ''}>Center</option>
-            <option value="top" ${clip.position === 'top' ? 'selected' : ''}>Top</option>
-            <option value="bottom" ${clip.position === 'bottom' ? 'selected' : ''}>Bottom</option>
-            <option value="top_left" ${clip.position === 'top_left' ? 'selected' : ''}>Top-Left</option>
-            <option value="top_right" ${clip.position === 'top_right' ? 'selected' : ''}>Top-Right</option>
-            <option value="bot_left" ${clip.position === 'bot_left' ? 'selected' : ''}>Bottom-Left</option>
-            <option value="bot_right" ${clip.position === 'bot_right' ? 'selected' : ''}>Bottom-Right</option>
-            <option value="pip_full" ${clip.position === 'pip_full' ? 'selected' : ''}>PiP Swap (Clip Full + Map Corner)</option>
+            <option value="center" ${clip.position === 'center' ? 'selected' : ''}>Card: Center</option>
+            <option value="top" ${clip.position === 'top' ? 'selected' : ''}>Card: Top</option>
+            <option value="bottom" ${clip.position === 'bottom' ? 'selected' : ''}>Card: Bottom</option>
+            <option value="top_left" ${clip.position === 'top_left' ? 'selected' : ''}>Card: Top-Left</option>
+            <option value="top_right" ${clip.position === 'top_right' ? 'selected' : ''}>Card: Top-Right</option>
+            <option value="bot_left" ${clip.position === 'bot_left' ? 'selected' : ''}>Card: Bottom-Left</option>
+            <option value="bot_right" ${clip.position === 'bot_right' ? 'selected' : ''}>Card: Bottom-Right</option>
+            <option value="pip_full" ${clip.position === 'pip_full' ? 'selected' : ''}>PiP Swap (Clip Full)</option>
           </select>
           <select class="c-pip" title="PiP Map Corner">
             <option value="br" ${clip.pipCorner === 'br' ? 'selected' : ''}>Map: Bottom-Right</option>
@@ -375,7 +418,7 @@
           clip.type = 'video';
           const v = document.createElement('video');
           v.src = clip.url;
-          v.muted = false;
+          v.muted = true; // preview stays smooth & autoplay-safe; unmutes if needed
           v.playsInline = true;
           v.preload = 'auto';
           v.addEventListener('loadedmetadata', () => {
@@ -392,7 +435,7 @@
           clip.videoEl = null;
         }
         renderClipsList();
-        toast('✓ क्लिप जुड़ गई — 1.0x नॉर्मल स्पीड पर ऑटो-कट होगी!');
+        toast('✓ क्लिप जुड़ गई — Play करके प्रिव्यू देख सकते हैं!');
       });
       list.appendChild(div);
     });
@@ -400,27 +443,21 @@
 
   function getDynamicZoom(km, activeClip, isEndHold, endHoldFrac) {
     let target = state.zoom;
-    if (isEndHold && state.endHoldSec > 0) {
-      return Math.min(17.2, state.zoom + endHoldFrac * 1.4);
-    }
+    if (isEndHold && state.endHoldSec > 0) return Math.min(17.2, state.zoom + endHoldFrac * 1.4);
     if (!state.dynamicZoom || !state.routeTable) return target;
-    if (activeClip) {
-      target = Math.min(17.0, state.zoom + 1.1);
-    } else {
-      for (const t of state.routeTable.turns) {
-        const d = Math.abs(km - t.km);
-        if (d < 0.7) {
-          const prox = 1 - d / 0.7;
-          const bell = 0.5 - 0.5 * Math.cos(prox * Math.PI);
-          target = Math.max(target, Math.min(16.8, state.zoom + bell * (1.1 + 0.5 * t.sev)));
-        }
+    if (activeClip) return Math.min(17.0, state.zoom + 1.0);
+    for (const t of state.routeTable.turns) {
+      const d = Math.abs(km - t.km);
+      if (d < 0.75) {
+        const prox = 1 - d / 0.75;
+        const bell = 0.5 - 0.5 * Math.cos(prox * Math.PI);
+        target = Math.max(target, Math.min(16.6, state.zoom + bell * (0.9 + 0.45 * t.sev)));
       }
     }
     return target;
   }
 
   function drawCompass(c, w, h) {
-    // STRICT RULE: Compass ONLY shows in North-Up mode (never Drone Follow)
     if (state.cameraMode !== 'north' || !state.showCompass) return;
     const pad = 16;
     c.save();
@@ -429,7 +466,7 @@
     c.textBaseline = 'middle';
     c.shadowColor = 'rgba(0,0,0,0.85)';
     c.shadowBlur = 6;
-    c.fillStyle = 'rgba(248, 250, 252, 0.44)';
+    c.fillStyle = 'rgba(248, 250, 252, 0.46)';
     c.fillText('N', w / 2, pad + 6);
     c.fillText('S', w / 2, h - pad - 12);
     c.fillText('W', pad + 6, h / 2);
@@ -437,16 +474,22 @@
     c.restore();
   }
 
-  // ROAD-FIXED SIGNBOARD: NO viewport edge clamping (so board NEVER shakes or floats on edges!)
-  function drawStopBoardFixed(c, w, h, x, y, name, distKm, isPassed) {
-    if (!name) return;
-    // If off-screen, simply skip rendering instead of sliding along screen border!
-    if (x < -30 || x > w + 30 || y < -10 || y > h + 40) return;
+  function getBoardPalette(color) {
+    if (color === 'yellow') return { bg: '#facc15', border: '#111827', text: '#090d16', pole: true };
+    if (color === 'blue') return { bg: '#1d4ed8', border: '#f8fafc', text: '#ffffff', pole: true };
+    if (color === 'red') return { bg: '#b91c1c', border: '#f8fafc', text: '#ffffff', pole: true };
+    if (color === 'pill') return { bg: 'rgba(9,13,22,0.9)', border: '#22c55e', text: '#ffffff', pole: false };
+    return { bg: '#166534', border: '#f8fafc', text: '#ffffff', pole: true }; // green default
+  }
 
+  // ROAD-FIXED SIGNBOARD (drawn AFTER car so car passes UNDER the signboard!)
+  function drawStopBoardFixed(c, w, h, x, y, name, color, distKm, isPassed) {
+    if (!name || x < -30 || x > w + 30 || y < -10 || y > h + 40) return;
     const maxVisKm = Math.max(3.0, (state.routeTable?.totalKm || 20) * 0.25);
     if (distKm > maxVisKm) return;
     const prox = Math.max(0, 1 - distKm / maxVisKm);
     const scale = isPassed ? Math.max(0.65, 1.0 - (1 - prox) * 0.35) : (0.72 + prox * 0.44);
+    const pal = getBoardPalette(color || 'green');
 
     c.save();
     const fs = Math.round(12 * scale);
@@ -455,11 +498,10 @@
     const bh = Math.round(25 * scale);
     const poleH = Math.round(18 * scale);
 
-    // Planted STRICTLY at projected road coordinate (x, y)
     const bx = x - bw / 2;
     const by = y - poleH - bh;
 
-    if (state.boardStyle === 'green' || state.boardStyle === 'yellow') {
+    if (pal.pole) {
       c.strokeStyle = '#cbd5e1';
       c.lineWidth = Math.max(1.5, 2 * scale);
       c.beginPath();
@@ -470,16 +512,12 @@
       c.stroke();
     }
 
-    c.fillStyle = state.boardStyle === 'green'
-      ? (isPassed ? '#15803d' : '#166534')
-      : state.boardStyle === 'yellow'
-      ? '#facc15'
-      : 'rgba(9,13,22,0.88)';
-    c.strokeStyle = state.boardStyle === 'yellow' ? '#111827' : '#ffffff';
+    c.fillStyle = pal.bg;
+    c.strokeStyle = pal.border;
     c.lineWidth = Math.max(1.2, 1.8 * scale);
     c.beginPath(); c.roundRect(bx, by, bw, bh, 5 * scale); c.fill(); c.stroke();
 
-    c.fillStyle = state.boardStyle === 'yellow' ? '#090d16' : '#ffffff';
+    c.fillStyle = pal.text;
     c.textAlign = 'center';
     c.textBaseline = 'middle';
     c.fillText(name, bx + bw / 2, by + bh / 2 + 0.5, bw - 8);
@@ -490,11 +528,11 @@
     const pad = 16;
     const cw = Math.round(w * (sizePct / 100));
     const aspect = ih / Math.max(1, iw);
-    const ch = Math.min(Math.round(h * 0.65), Math.round(cw * Math.max(0.5, Math.min(1.25, aspect))));
+    const ch = Math.min(Math.round(h * 0.62), Math.round(cw * Math.max(0.5, Math.min(1.2, aspect))));
     let cx = (w - cw) / 2;
     let cy = (h - ch) / 2;
-    if (pos === 'top') { cy = pad + 32; }
-    else if (pos === 'bottom') { cy = h - ch - pad - 24; }
+    if (pos === 'top') cy = pad + 32;
+    else if (pos === 'bottom') cy = h - ch - pad - 24;
     else if (pos === 'top_left') { cx = pad; cy = pad + 32; }
     else if (pos === 'top_right') { cx = w - cw - pad; cy = pad + 32; }
     else if (pos === 'bot_left') { cx = pad; cy = h - ch - pad - 24; }
@@ -502,18 +540,70 @@
     return { cx, cy, cw, ch };
   }
 
+  function drawCarSprite(c, x, y, ang, scale = 1) {
+    const tiltRatio = Math.max(0, Math.min(1, state.tilt / 70));
+    // Perspective squash with 3D map tilt so car looks grounded on the tilted road!
+    const squashY = 1 - tiltRatio * 0.24;
+    const s = scale * state.carSize;
+
+    c.save();
+    c.translate(x, y);
+    c.rotate(ang);
+    c.scale(s, s * squashY);
+
+    // Contact shadow slightly shifted with tilt
+    c.fillStyle = 'rgba(0,0,0,0.48)';
+    c.beginPath(); c.roundRect(-12, -21 + tiltRatio * 4, 24, 46, 7); c.fill();
+
+    // Body
+    c.fillStyle = '#ffffff';
+    c.strokeStyle = '#334155';
+    c.lineWidth = 1.4;
+    c.beginPath(); c.roundRect(-10.5, -22, 21, 44, 6); c.fill(); c.stroke();
+
+    // Windshield & windows
+    c.fillStyle = '#0f172a';
+    c.beginPath(); c.roundRect(-7.5, -10, 15, 22, 3); c.fill();
+
+    // Roof
+    c.fillStyle = '#f1f5f9';
+    c.beginPath(); c.roundRect(-6.5, -3, 13, 11, 2); c.fill();
+
+    // Headlights
+    c.fillStyle = '#fef08a';
+    c.fillRect(-8, -21.5, 4.5, 2.2);
+    c.fillRect(3.5, -21.5, 4.5, 2.2);
+    c.restore();
+  }
+
+  function drawTagFixed(c, w, h, x, y, text, color) {
+    if (!text || x < -40 || x > w + 40 || y < -20 || y > h + 20) return;
+    c.save();
+    c.font = '700 12px "Noto Sans Devanagari", "Inter", sans-serif';
+    const bw = c.measureText(text).width + 16;
+    const bx = x - bw / 2;
+    const by = y - 12;
+    c.fillStyle = 'rgba(9,13,22,0.88)';
+    c.strokeStyle = color;
+    c.lineWidth = 1.5;
+    c.beginPath(); c.roundRect(bx, by, bw, 24, 7); c.fill(); c.stroke();
+    c.fillStyle = '#fff';
+    c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText(text, bx + bw / 2, by + 12.5);
+    c.restore();
+  }
+
   function drawOverlayOn(c, w, h, mapCanvas, carX, carY, ang, curKm, totalKm, activeClip, clipLocalSec, clipSlotSec, includeAttribution) {
     c.clearRect(0, 0, w, h);
 
     const hasMedia = Boolean(activeClip && (activeClip.videoEl || activeClip.imgEl));
-    // Fast snappy 0.22s crossfade (smooth yet instant for short reels!)
     const fadeSec = 0.22;
     let alpha = 0;
     let videoFinished = false;
 
     if (hasMedia) {
       if (activeClip.type === 'video' && activeClip.mediaDurSec > 0 && clipLocalSec > activeClip.mediaDurSec) {
-        videoFinished = true; // Do NOT stretch/slow-mo or hold after video ends!
+        videoFinished = true;
       } else {
         const fadeIn = Math.min(1, clipLocalSec / fadeSec);
         const effEnd = (activeClip.type === 'video' && activeClip.mediaDurSec > 0)
@@ -527,6 +617,9 @@
     const isPipSwap = Boolean(hasMedia && !videoFinished && alpha > 0.05 && activeClip.position === 'pip_full');
 
     if (!isPipSwap) {
+      // DRAW ORDER FIX: 1) Car FIRST, 2) Start/End & Stop Signboards ON TOP so car drives UNDER the boards!
+      drawCarSprite(c, carX, carY, ang, 1.0);
+
       const sPt = map.project([state.start.lng, state.start.lat]);
       const ePt = map.project([state.end.lng, state.end.lat]);
       drawTagFixed(c, w, h, sPt.x, sPt.y - 18, state.start.name, '#22c55e');
@@ -536,10 +629,8 @@
         if (!st.name) return;
         const sp = sampleAt(state.routeTable, st.km);
         const pt = map.project([sp.lng, sp.lat]);
-        drawStopBoardFixed(c, w, h, pt.x, pt.y, st.name, Math.abs(st.km - curKm), curKm >= st.km);
+        drawStopBoardFixed(c, w, h, pt.x, pt.y, st.name, st.color, Math.abs(st.km - curKm), curKm >= st.km);
       });
-
-      drawCarSprite(c, carX, carY, ang, 1.0);
     }
 
     if (hasMedia && !videoFinished && alpha > 0.01) {
@@ -557,7 +648,7 @@
           const dw = iw * sc, dh = ih * sc;
           c.drawImage(el, (w - dw) / 2, (h - dh) / 2, dw, dh);
 
-          // Mini PiP Map in corner
+          // Mini PiP Map in chosen corner
           const pw = Math.round(w * 0.30);
           const ph = Math.round(h * 0.24);
           const pad = 14;
@@ -638,51 +729,12 @@
     }
   }
 
-  function drawCarSprite(c, x, y, ang, scale = 1) {
-    c.save();
-    c.translate(x, y);
-    c.rotate(ang);
-    c.scale(scale, scale);
-    c.fillStyle = 'rgba(0,0,0,0.45)';
-    c.beginPath(); c.roundRect(-12, -23, 24, 46, 7); c.fill();
-    c.fillStyle = '#ffffff';
-    c.strokeStyle = '#334155';
-    c.lineWidth = 1.4;
-    c.beginPath(); c.roundRect(-10.5, -22, 21, 44, 6); c.fill(); c.stroke();
-    c.fillStyle = '#0f172a';
-    c.beginPath(); c.roundRect(-7.5, -10, 15, 22, 3); c.fill();
-    c.fillStyle = '#f1f5f9';
-    c.beginPath(); c.roundRect(-6.5, -3, 13, 11, 2); c.fill();
-    c.fillStyle = '#fef08a';
-    c.fillRect(-8, -21.5, 4.5, 2.2);
-    c.fillRect(3.5, -21.5, 4.5, 2.2);
-    c.restore();
-  }
-
-  function drawTagFixed(c, w, h, x, y, text, color) {
-    if (!text || x < -40 || x > w + 40 || y < -20 || y > h + 20) return;
-    c.save();
-    c.font = '700 12px "Noto Sans Devanagari", "Inter", sans-serif';
-    const bw = c.measureText(text).width + 16;
-    const bx = x - bw / 2;
-    const by = y - 12;
-    c.fillStyle = 'rgba(9,13,22,0.88)';
-    c.strokeStyle = color;
-    c.lineWidth = 1.5;
-    c.beginPath(); c.roundRect(bx, by, bw, 24, 7); c.fill(); c.stroke();
-    c.fillStyle = '#fff';
-    c.textAlign = 'center'; c.textBaseline = 'middle';
-    c.fillText(text, bx + bw / 2, by + 12.5);
-    c.restore();
-  }
-
   function findActiveClip(km) {
     for (const cl of state.clips) {
       if (cl.url && km >= cl.startKm && km <= cl.endKm) {
         const rangeKm = Math.max(0.05, cl.endKm - cl.startKm);
         const totalKm = state.routeTable ? state.routeTable.totalKm : 27;
         const clipSlotSec = (rangeKm / totalKm) * state.durationSec;
-        // 1.0x REAL-TIME PLAYBACK: elapsed seconds inside this km range!
         const clipLocalSec = ((km - cl.startKm) / totalKm) * state.durationSec;
         return { clip: cl, clipLocalSec, clipSlotSec };
       }
@@ -702,16 +754,17 @@
     const km = driveFrac * tbl.totalKm;
 
     const s = sampleAt(tbl, km);
-    const ahead = sampleAt(tbl, Math.min(tbl.totalKm, km + 0.04));
+    const ahead = sampleAt(tbl, Math.min(tbl.totalKm, km + 0.05));
     const { clip: activeClip, clipLocalSec, clipSlotSec } = isEndHold
       ? { clip: null, clipLocalSec: 0, clipSlotSec: 0 }
       : findActiveClip(km);
 
     const targetZoom = getDynamicZoom(km, activeClip, isEndHold, endHoldFrac);
-    smoothZoom = instant ? targetZoom : smoothZoom + (targetZoom - smoothZoom) * 0.09;
+    smoothZoom = instant ? targetZoom : smoothZoom + (targetZoom - smoothZoom) * 0.08;
 
-    const targetBearing = state.cameraMode === 'north' ? 0 : s.bearing;
-    smoothBearing = instant ? targetBearing : lerpAngle(smoothBearing, targetBearing, 0.14);
+    // Gentle damped look-ahead bearing eliminates map shaking completely!
+    const targetBearing = state.cameraMode === 'north' ? 0 : getLookAheadBearing(tbl, km);
+    smoothBearing = instant ? targetBearing : lerpAngle(smoothBearing, targetBearing, 0.045);
 
     map.jumpTo({
       center: [s.lng, s.lat],
@@ -728,7 +781,6 @@
       });
     }
 
-    // Preview video sync at 1.0x speed
     if (activeClip?.videoEl && !exporting && playing) {
       if (activeClip.mediaDurSec > 0 && clipLocalSec <= activeClip.mediaDurSec) {
         if (Math.abs(activeClip.videoEl.currentTime - clipLocalSec) > 0.35) {
@@ -751,7 +803,7 @@
       let diff = rawAng - smoothAngle;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      smoothAngle += diff * 0.35;
+      smoothAngle += diff * 0.22;
     }
 
     drawOverlayOn(
@@ -814,7 +866,7 @@
       renderClipsList();
       elapsedSec = 0;
       smoothZoom = state.zoom;
-      smoothBearing = state.cameraMode === 'north' ? 0 : (state.routeTable.bearings[0] || 0);
+      smoothBearing = state.cameraMode === 'north' ? 0 : getLookAheadBearing(state.routeTable, 0);
       lastTs = null;
       playing = true;
       $('btn-play').disabled = false;
@@ -824,7 +876,7 @@
       $('btn-play').textContent = '❚❚ Pause';
       cancelAnimationFrame(rafId);
       rafId = requestAnimationFrame(loop);
-      toast('✓ Route तैयार है — Road-fixed Boards & 1x Auto-Cut चालू!');
+      toast('✓ Smooth Highway Route तैयार है!');
     } catch {
       toast('रास्ता नहीं मिला — Start/End लोकेशन चेक करें।');
     } finally {
@@ -857,9 +909,14 @@
     });
   }
 
-  // Export uses WebCodecs for video-only fast MP4, OR MediaRecorder with live audio mixing when audio is enabled + clip has video!
+  // ALWAYS exports direct .MP4 via WebCodecs + mp4-muxer (NO black screens, NO .webm conversion needed!)
   async function exportPartialMp4() {
     if (!state.routeTable || exporting) return;
+    if (typeof VideoEncoder === 'undefined' || typeof Mp4Muxer === 'undefined') {
+      toast('कृपया Google Chrome या Edge इस्तेमाल करें ताकि सीधे MP4 डाउनलोड हो सके।', 4000);
+      return;
+    }
+
     updateExportButtonLabel();
     const startSec = state.expStartSec;
     const lenSec = state.expLengthSec;
@@ -871,8 +928,6 @@
     const outH = isHoriz ? 720 : 1280;
     const cssW = outW / dpr;
     const cssH = outH / dpr;
-    const hasVideoClips = state.clips.some((c) => c.type === 'video' && c.videoEl);
-    const useAudioRecorder = Boolean(state.includeAudio && hasVideoClips);
 
     exporting = true;
     abortExport = false;
@@ -881,8 +936,8 @@
     $('btn-export').disabled = true;
     $('btn-stop-export').classList.remove('hidden');
     $('rec-badge').classList.remove('hidden');
-    $('rec-text').textContent = 'Exporting 0%';
-    $('exp-status').textContent = `${startSec}s से ${startSec + lenSec}s तक एक्सपोर्ट हो रहा है...`;
+    $('rec-text').textContent = 'Exporting MP4 0%';
+    $('exp-status').textContent = `${startSec}s से ${startSec + lenSec}s तक सीधा MP4 बन रहा है...`;
 
     const origFrameStyle = frame.getAttribute('style') || '';
     frame.style.width = `${cssW}px`;
@@ -900,132 +955,75 @@
     comp.height = outH;
     const compCtx = comp.getContext('2d', { alpha: false });
     const mapCanvas = map.getCanvas();
-    const fileBase = `mapstudio-step4-${state.orientation}-${startSec}s-to-${startSec + lenSec}s`;
+    const fileBase = `mapstudio-step5-${state.orientation}-${startSec}s-to-${startSec + lenSec}s.mp4`;
 
     try {
-      let doneMp4 = false;
+      const muxer = new Mp4Muxer.Muxer({
+        target: new Mp4Muxer.ArrayBufferTarget(),
+        video: { codec: 'avc', width: outW, height: outH },
+        fastStart: 'in-memory'
+      });
+      let failed = false;
+      const encoder = new VideoEncoder({
+        output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+        error: () => { failed = true; }
+      });
 
-      if (!useAudioRecorder && typeof VideoEncoder !== 'undefined' && typeof Mp4Muxer !== 'undefined') {
-        const muxer = new Mp4Muxer.Muxer({
-          target: new Mp4Muxer.ArrayBufferTarget(),
-          video: { codec: 'avc', width: outW, height: outH },
-          fastStart: 'in-memory'
-        });
-        let failed = false;
-        const encoder = new VideoEncoder({
-          output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
-          error: () => { failed = true; }
-        });
-        encoder.configure({ codec: 'avc1.420028', width: outW, height: outH, bitrate: 6_500_000, framerate: fps });
-
-        const frameUs = Math.round(1_000_000 / fps);
-        for (let i = 0; i <= totalFrames && !failed && !abortExport; i++) {
-          const curSec = startSec + i / fps;
-          // Pre-seek any active video BEFORE drawing so ZERO blinking/black frames!
-          const driveFrac = Math.min(1, curSec / state.durationSec);
-          const preKm = driveFrac * state.routeTable.totalKm;
-          const preInfo = curSec <= state.durationSec ? findActiveClip(preKm) : { clip: null, clipLocalSec: 0 };
-          if (preInfo?.clip?.videoEl && preInfo.clipLocalSec <= (preInfo.clip.mediaDurSec || 999)) {
-            await seekVideoExact(preInfo.clip.videoEl, preInfo.clipLocalSec);
-          }
-
-          renderAtSec(curSec, true);
-          await waitTiles(140);
-          compCtx.fillStyle = '#070b14';
-          compCtx.fillRect(0, 0, outW, outH);
-          compCtx.drawImage(mapCanvas, 0, 0, outW, outH);
-          compCtx.drawImage(canvas, 0, 0, outW, outH);
-
-          const vf = new VideoFrame(comp, { timestamp: i * frameUs, duration: frameUs });
-          encoder.encode(vf, { keyFrame: i % fps === 0 });
-          vf.close();
-          $('rec-text').textContent = `Exporting ${Math.round((i / totalFrames) * 100)}%`;
-        }
-
-        if (!failed && !abortExport) {
-          await encoder.flush();
-          encoder.close();
-          muxer.finalize();
-          downloadBlob(new Blob([muxer.target.buffer], { type: 'video/mp4' }), `${fileBase}.mp4`);
-          doneMp4 = true;
-        } else {
-          try { encoder.close(); } catch {}
-        }
+      const codecs = ['avc1.640028', 'avc1.4d0028', 'avc1.420028'];
+      let picked = null;
+      for (const cd of codecs) {
+        try {
+          const s = await VideoEncoder.isConfigSupported({ codec: cd, width: outW, height: outH, bitrate: 6_500_000, framerate: fps });
+          if (s.supported) { picked = cd; break; }
+        } catch {}
       }
+      if (!picked) throw new Error('No H.264 codec supported');
+      encoder.configure({ codec: picked, width: outW, height: outH, bitrate: 6_500_000, framerate: fps });
 
-      if (!doneMp4 && !abortExport) {
-        // Real-time MediaRecorder with AudioContext mixing so uploaded video audio is captured!
-        const stream = comp.captureStream(fps);
-        let audioCtx = null;
-        if (useAudioRecorder && typeof AudioContext !== 'undefined') {
-          try {
-            audioCtx = new AudioContext();
-            const dest = audioCtx.createMediaStreamDestination();
-            state.clips.forEach((c) => {
-              if (c.videoEl && !c._audioNode) {
-                try {
-                  c._audioNode = audioCtx.createMediaElementSource(c.videoEl);
-                  c._audioNode.connect(dest);
-                  c._audioNode.connect(audioCtx.destination);
-                } catch {}
-              }
-            });
-            dest.stream.getAudioTracks().forEach((tr) => stream.addTrack(tr));
-          } catch {}
+      const frameUs = Math.round(1_000_000 / fps);
+      for (let i = 0; i <= totalFrames && !failed && !abortExport; i++) {
+        const curSec = startSec + i / fps;
+        const driveFrac = Math.min(1, curSec / state.durationSec);
+        const preKm = driveFrac * state.routeTable.totalKm;
+        const preInfo = curSec <= state.durationSec ? findActiveClip(preKm) : { clip: null, clipLocalSec: 0 };
+        if (preInfo?.clip?.videoEl && preInfo.clipLocalSec <= (preInfo.clip.mediaDurSec || 999)) {
+          await seekVideoExact(preInfo.clip.videoEl, preInfo.clipLocalSec);
         }
 
-        const mime = MediaRecorder.isTypeSupported('video/mp4') ? 'video/mp4' : 'video/webm';
-        const ext = mime.includes('mp4') ? 'mp4' : 'webm';
-        const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 6_500_000 });
-        const parts = [];
-        rec.ondataavailable = (e) => { if (e.data?.size) parts.push(e.data); };
-        rec.start(100);
+        renderAtSec(curSec, true);
+        await waitTiles(150);
 
-        const t0 = performance.now();
-        await new Promise((resolve) => {
-          function step() {
-            if (abortExport) return resolve();
-            const elapsed = (performance.now() - t0) / 1000;
-            const curSec = startSec + elapsed;
-            const info = renderAtSec(Math.min(curSec, startSec + lenSec), true);
-            if (info?.activeClip?.videoEl && info.clipLocalSec <= (info.activeClip.mediaDurSec || 999)) {
-              info.activeClip.videoEl.play().catch(() => {});
-            } else {
-              state.clips.forEach((c) => { if (c.videoEl && !c.videoEl.paused) c.videoEl.pause(); });
-            }
-            compCtx.fillStyle = '#070b14';
-            compCtx.fillRect(0, 0, outW, outH);
-            compCtx.drawImage(mapCanvas, 0, 0, outW, outH);
-            compCtx.drawImage(canvas, 0, 0, outW, outH);
-            $('rec-text').textContent = `Recording ${Math.min(100, Math.round((elapsed / lenSec) * 100))}%`;
-            if (elapsed >= lenSec) return resolve();
-            requestAnimationFrame(step);
-          }
-          requestAnimationFrame(step);
-        });
+        compCtx.fillStyle = '#070b14';
+        compCtx.fillRect(0, 0, outW, outH);
+        compCtx.drawImage(mapCanvas, 0, 0, outW, outH);
+        compCtx.drawImage(canvas, 0, 0, outW, outH);
 
-        state.clips.forEach((c) => { if (c.videoEl) c.videoEl.pause(); });
-        await new Promise((res) => {
-          rec.onstop = () => {
-            if (!abortExport) {
-              downloadBlob(new Blob(parts, { type: mime }), `${fileBase}.${ext}`);
-            }
-            res();
-          };
-          rec.stop();
-        });
-        if (audioCtx) { try { audioCtx.close(); } catch {} }
+        while (encoder.encodeQueueSize > 5 && !failed && !abortExport) {
+          await new Promise((r) => setTimeout(r, 8));
+        }
+
+        const vf = new VideoFrame(comp, { timestamp: i * frameUs, duration: frameUs });
+        encoder.encode(vf, { keyFrame: i % fps === 0 });
+        vf.close();
+        $('rec-text').textContent = `Exporting MP4 ${Math.round((i / totalFrames) * 100)}%`;
       }
 
       if (abortExport) {
+        try { encoder.close(); } catch {}
         $('exp-status').textContent = '⛔ Export बीच में रोक दिया गया।';
         toast('Export रद्द कर दिया गया');
+      } else if (!failed) {
+        await encoder.flush();
+        encoder.close();
+        muxer.finalize();
+        downloadBlob(new Blob([muxer.target.buffer], { type: 'video/mp4' }), fileBase);
+        $('exp-status').textContent = `✓ MP4 डाउनलोड हो गया (${startSec}s → ${startSec + lenSec}s)!`;
+        toast('✓ सीधा MP4 डाउनलोड हो गया!');
       } else {
-        $('exp-status').textContent = `✓ Export पूरा (${startSec}s → ${startSec + lenSec}s)!`;
-        toast('✓ वीडियो डाउनलोड हो गया!');
+        throw new Error('Encode failed');
       }
     } catch {
-      $('exp-status').textContent = 'Export में दिक्कत आई — Chrome में दोबारा कोशिश करें।';
+      $('exp-status').textContent = 'MP4 Export में दिक्कत आई — Chrome में दोबारा कोशिश करें।';
     } finally {
       exporting = false;
       abortExport = false;
@@ -1085,7 +1083,6 @@
     $('opt-compass').disabled = !isNorth;
     $('compass-row').classList.toggle('disabled-row', !isNorth);
   }
-
   $('cam-follow').addEventListener('click', () => {
     state.cameraMode = 'follow';
     $('cam-follow').classList.add('active');
@@ -1104,28 +1101,6 @@
     if (state.routeTable && !playing) renderAtSec(elapsedSec, true);
   });
 
-  $('board-green').addEventListener('click', () => {
-    state.boardStyle = 'green';
-    $('board-green').classList.add('active');
-    $('board-yellow').classList.remove('active');
-    $('board-pill').classList.remove('active');
-    if (state.routeTable && !playing) renderAtSec(elapsedSec, true);
-  });
-  $('board-yellow').addEventListener('click', () => {
-    state.boardStyle = 'yellow';
-    $('board-yellow').classList.add('active');
-    $('board-green').classList.remove('active');
-    $('board-pill').classList.remove('active');
-    if (state.routeTable && !playing) renderAtSec(elapsedSec, true);
-  });
-  $('board-pill').addEventListener('click', () => {
-    state.boardStyle = 'pill';
-    $('board-pill').classList.add('active');
-    $('board-green').classList.remove('active');
-    $('board-yellow').classList.remove('active');
-    if (state.routeTable && !playing) renderAtSec(elapsedSec, true);
-  });
-
   $('opt-dyn-zoom').addEventListener('change', (e) => { state.dynamicZoom = e.target.checked; });
   $('opt-zoom').addEventListener('input', (e) => {
     state.zoom = Number(e.target.value);
@@ -1135,6 +1110,11 @@
   $('opt-tilt').addEventListener('input', (e) => {
     state.tilt = Number(e.target.value);
     $('val-tilt').textContent = `${state.tilt}°`;
+    if (state.routeTable && !playing) renderAtSec(elapsedSec, true);
+  });
+  $('opt-car-size').addEventListener('input', (e) => {
+    state.carSize = Number(e.target.value);
+    $('val-car-size').textContent = `${state.carSize.toFixed(1)}x`;
     if (state.routeTable && !playing) renderAtSec(elapsedSec, true);
   });
   $('opt-duration').addEventListener('input', (e) => {
@@ -1148,12 +1128,11 @@
     $('val-endhold').textContent = `${state.endHoldSec}s`;
     updateExportButtonLabel();
   });
-  $('opt-include-audio').addEventListener('change', (e) => { state.includeAudio = e.target.checked; });
 
   $('btn-add-stop').addEventListener('click', () => {
     const total = state.routeTable ? state.routeTable.totalKm : 27;
     const km = Number(Math.min(total - 0.5, Math.max(1, (state.stops.length + 1) * (total / 4))).toFixed(1));
-    state.stops.push({ id: `s_${Date.now()}`, name: `स्टॉप ${state.stops.length + 1}`, km });
+    state.stops.push({ id: `s_${Date.now()}`, name: `स्टॉप ${state.stops.length + 1}`, km, color: 'yellow' });
     renderStopsList();
   });
 
