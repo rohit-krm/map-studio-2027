@@ -16,13 +16,28 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     glbRotOffset: 0,           // radians Y rotation for .glb normalization
     glbAnimOn: true,
     glbAnimSpeed: 1.0,
+
+    // Initial Attention Hook
+    hookMode: 'sky_drop',      // 'sky_drop' | 'zoom_punch' | 'hero_spin' | 'rev_launch' | 'none'
+    hookSec: 1.5,
+
     orientation: 'vertical',
     cameraMode: 'follow',      // 'follow' | 'north'
     showCompass: true,
     showTopBar: true,
-    showLandmarks: true,
     borderStyle: 'cyan_gold',
     borderWidth: 5,
+
+    // Nearby Places / Exact Pin-Pointing & Style Controls
+    showLandmarks: true,
+    dblClickPin: true,
+    lmFont: 'Noto Sans Devanagari',
+    lmStyle: 'halo',           // 'halo' | 'pill' | 'gold'
+    lmSize: 12,
+    lmColor: '#ffffff',
+    lmVis: 'always',           // 'always' | 'proximity'
+    lmRadiusKm: 2.5,
+
     dynamicZoom: true,
     zoom: 14.2,
     tilt: 50,
@@ -35,6 +50,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     endHoldSec: 3,
     showSummary: true,
     showEndConfetti: true,
+    confettiTheme: 'festive_deluxe', // 'festive_deluxe' | 'flowers_gold' | 'neon_party'
     summaryTitle: 'सफर पूरा हुआ!',
     summaryText: 'जौनपुर शाही पुल से गुजर ताल तक की यात्रा',
     summaryXPct: 50,
@@ -43,8 +59,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     expStartSec: 0,
     expLengthSec: 10,
     landmarks: [
-      { id: 'lm_1', name: 'शाही किला, जौनपुर', lat: 25.7528, lng: 82.6881 },
-      { id: 'lm_2', name: 'गोमती नदी', lat: 25.7475, lng: 82.6820 }
+      { id: 'lm_1', name: 'शाही किला, जौनपुर', lat: 25.7528, lng: 82.6881, visible: true, scale: 1.0 },
+      { id: 'lm_2', name: 'गोमती नदी', lat: 25.7475, lng: 82.6820, visible: true, scale: 1.0 }
     ],
     stops: [],
     clips: [],
@@ -54,6 +70,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
   let map = null;
   let startMarker = null;
   let endMarker = null;
+  let landmarkMarkers = {};
   let rafId = null;
   let playing = false;
   let exporting = false;
@@ -63,11 +80,20 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
   let smoothAngle = 0;
   let smoothBearing = 0;
   let smoothZoom = state.zoom;
+  let smoothTilt = state.tilt;
   let curSpeedFactor = 1.0;
   let wheelSteer = 0;
   let animPhase = 0;
 
-  const CONFETTI_COLORS = ['#facc15', '#22c55e', '#00e5ff', '#f97316', '#ec4899', '#a855f7', '#ffffff'];
+  const CONFETTI_COLORS = ['#facc15', '#22c55e', '#00e5ff', '#f97316', '#ec4899', '#a855f7', '#ffffff', '#fb7185'];
+  const FLOWER_COLORS = ['#f43f5e', '#fb7185', '#f59e0b', '#ec4899', '#fde047', '#c084fc', '#fb923c'];
+  const GIFT_PALETTES = [
+    { box: '#ef4444', rib: '#facc15' },
+    { box: '#0ea5e9', rib: '#ffffff' },
+    { box: '#22c55e', rib: '#fde047' },
+    { box: '#a855f7', rib: '#f472b6' },
+    { box: '#f97316', rib: '#fef08a' }
+  ];
   let stopPassTimes = {};
 
   // Hitboxes for interactive preview dragging
@@ -113,7 +139,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
         const wrapper = new THREE.Group();
         const model = gltf.scene;
 
-        // Auto-center & normalize scale to fit cleanly in view
         const box = new THREE.Box3().setFromObject(model);
         const size = box.getSize(new THREE.Vector3());
         const center = box.getCenter(new THREE.Vector3());
@@ -148,13 +173,12 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     );
   }
 
-  function renderGlbSnapshot(angRad, sec) {
+  function renderGlbSnapshot(angRad, sec, tiltOverride = null) {
     if (!glbRoot) return null;
-    // Rotate model to match route heading + user's 90° calibration offset
     glbRoot.rotation.set(0, -angRad + state.glbRotOffset, 0);
 
-    // Adjust camera elevation dynamically with map 3D tilt!
-    const tiltRad = THREE.MathUtils.degToRad(Math.max(15, Math.min(75, state.tilt)));
+    const effTilt = tiltOverride !== null ? tiltOverride : state.tilt;
+    const tiltRad = THREE.MathUtils.degToRad(Math.max(15, Math.min(75, effTilt)));
     const dist = 3.8;
     glbCamera.position.set(0, Math.cos(tiltRad) * dist, Math.sin(tiltRad) * dist);
     glbCamera.lookAt(0, 0, 0);
@@ -169,8 +193,12 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     return glbRenderer.domElement;
   }
 
+  function getHookDurationSec() {
+    return state.hookMode === 'none' ? 0 : state.hookSec;
+  }
+
   function getTotalTimelineSec() {
-    return state.durationSec + state.endHoldSec;
+    return getHookDurationSec() + state.durationSec + state.endHoldSec;
   }
 
   function toast(msg, ms = 2800) {
@@ -357,7 +385,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
   }
 
   function parseCoords(text) {
-    const m = String(text || '').trim().match(/^(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)$/);
+    const m = String(text || '').trim().match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
     if (m) return { lat: parseFloat(m[1]), lng: parseFloat(m[2]) };
     return null;
   }
@@ -373,6 +401,20 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     return null;
   }
 
+  async function reverseGeocodeName(lat, lng) {
+    try {
+      const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=14&accept-language=hi,en`;
+      const r = await fetch(url);
+      if (!r.ok) return null;
+      const d = await r.json();
+      const a = d.address || {};
+      const picked = a.village || a.suburb || a.town || a.hamlet || a.neighbourhood || a.road || a.city || a.county || (d.name && d.name.trim());
+      return picked ? String(picked).trim() : null;
+    } catch {
+      return null;
+    }
+  }
+
   function updateExportButtonLabel() {
     const total = getTotalTimelineSec();
     const s = Math.max(0, Math.min(total - 1, Number($('exp-start').value) || 0));
@@ -380,6 +422,9 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     state.expStartSec = s;
     state.expLengthSec = len;
     $('btn-export').textContent = `⬇ Export MP4 (${s}s → ${Math.round((s + len) * 10) / 10}s • ${state.exportFps}fps)`;
+    if (!playing && !state.routeTable) {
+      $('prog-text').textContent = `0.0s / ${total.toFixed(1)}s`;
+    }
   }
 
   function resizeOverlay() {
@@ -389,6 +434,107 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     canvas.width = Math.max(1, Math.floor(rect.width * dpr));
     canvas.height = Math.max(1, Math.floor(rect.height * dpr));
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  // ---- Draggable MapLibre Markers for Exact Landmark Pin-Pointing ----
+  function syncLandmarkMarkers() {
+    if (!map) return;
+    const showEditPins = !playing && !exporting && state.showLandmarks;
+    const validIds = new Set(state.landmarks.map((l) => l.id));
+
+    Object.keys(landmarkMarkers).forEach((id) => {
+      if (!validIds.has(id)) {
+        landmarkMarkers[id].remove();
+        delete landmarkMarkers[id];
+      }
+    });
+
+    state.landmarks.forEach((lm) => {
+      let mk = landmarkMarkers[lm.id];
+      if (!mk) {
+        mk = new maplibregl.Marker({ color: '#a855f7', draggable: true, scale: 0.78 })
+          .setLngLat([lm.lng, lm.lat])
+          .addTo(map);
+        mk.on('dragend', () => {
+          const p = mk.getLngLat();
+          lm.lat = p.lat;
+          lm.lng = p.lng;
+          renderLandmarksList();
+          if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
+          toast(`📍 "${lm.name}" पिन अपडेट हो गई!`);
+        });
+        landmarkMarkers[lm.id] = mk;
+      } else {
+        mk.setLngLat([lm.lng, lm.lat]);
+      }
+      mk.getElement().style.display = (showEditPins && lm.visible) ? '' : 'none';
+      mk.getElement().title = `${lm.name} (ड्रैग करके Exact पोज़ीशन सेट करें)`;
+    });
+  }
+
+  async function addLandmarkAt(lat, lng, customName = null) {
+    const id = `lm_${Date.now()}_${Math.floor(Math.random() * 999)}`;
+    const lm = {
+      id,
+      name: customName || 'जगह लोड हो रही है...',
+      lat,
+      lng,
+      visible: true,
+      scale: 1.0
+    };
+    state.landmarks.push(lm);
+    renderLandmarksList();
+    syncLandmarkMarkers();
+    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
+
+    if (!customName) {
+      toast('📍 Exact Pin लग गई! नाम खोज रहे हैं...');
+      const fetched = await reverseGeocodeName(lat, lng);
+      lm.name = fetched || 'खास जगह';
+      renderLandmarksList();
+      syncLandmarkMarkers();
+      if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
+    }
+  }
+
+  async function autoFetchLandmarksAlongRoute() {
+    if (!state.routeTable) {
+      toast('पहले "Route बनाएँ" दबाएँ ताकि रास्ते की जगहें मिल सकें!');
+      return;
+    }
+    const btn = $('btn-auto-landmarks');
+    btn.disabled = true;
+    btn.textContent = '⏳...';
+    toast('✨ रूट के आस-पास की खास जगहें खोजी जा रही हैं...');
+
+    const fracs = [0.14, 0.30, 0.46, 0.62, 0.78, 0.90];
+    const existingNames = new Set(state.landmarks.map((l) => l.name.toLowerCase()));
+    let added = 0;
+
+    for (const f of fracs) {
+      const pt = sampleAt(state.routeTable, f * state.routeTable.totalKm);
+      const nm = await reverseGeocodeName(pt.lat, pt.lng);
+      if (nm && !existingNames.has(nm.toLowerCase())) {
+        existingNames.add(nm.toLowerCase());
+        state.landmarks.push({
+          id: `lm_${Date.now()}_${added}`,
+          name: nm,
+          lat: pt.lat,
+          lng: pt.lng,
+          visible: true,
+          scale: 1.0
+        });
+        added++;
+      }
+      await new Promise((r) => setTimeout(r, 380));
+    }
+
+    renderLandmarksList();
+    syncLandmarkMarkers();
+    if (!playing) renderAtSec(elapsedSec, true, 0.033);
+    btn.disabled = false;
+    btn.textContent = '✨ Auto';
+    toast(added > 0 ? `✓ ${added} नई जगहें रूट पर जुड़ गईं!` : 'कोई नई जगह नहीं मिली — आप मैप पर Double-Click करके जोड़ सकते हैं।');
   }
 
   function initMap() {
@@ -419,6 +565,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     });
 
     map.addControl(new maplibregl.NavigationControl(), 'top-right');
+    if (state.dblClickPin) map.doubleClickZoom.disable();
 
     startMarker = new maplibregl.Marker({ color: '#22c55e', draggable: true })
       .setLngLat([state.start.lng, state.start.lat]).addTo(map);
@@ -436,20 +583,36 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
       $('end-input').value = `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`;
     });
 
+    // Single click: pick Start or End (when not playing/dragging)
     map.on('click', (e) => {
       if (playing || exporting || dragTarget) return;
       if (state.pickTarget === 'start') {
         state.start.lat = e.lngLat.lat; state.start.lng = e.lngLat.lng;
         startMarker.setLngLat([e.lngLat.lng, e.lngLat.lat]);
         $('start-input').value = `${e.lngLat.lat.toFixed(5)}, ${e.lngLat.lng.toFixed(5)}`;
-      } else {
+      } else if (state.pickTarget === 'end') {
         state.end.lat = e.lngLat.lat; state.end.lng = e.lngLat.lng;
         endMarker.setLngLat([e.lngLat.lng, e.lngLat.lat]);
         $('end-input').value = `${e.lngLat.lat.toFixed(5)}, ${e.lngLat.lng.toFixed(5)}`;
       }
     });
 
-    map.on('load', resizeOverlay);
+    // Double-Click ANYWHERE on map to drop an exact Nearby Place pin!
+    map.on('dblclick', (e) => {
+      if (exporting || !state.dblClickPin) return;
+      e.preventDefault();
+      if (playing) {
+        playing = false;
+        $('btn-play').textContent = '▶ Play';
+        cancelAnimationFrame(rafId);
+      }
+      addLandmarkAt(e.lngLat.lat, e.lngLat.lng, null);
+    });
+
+    map.on('load', () => {
+      resizeOverlay();
+      syncLandmarkMarkers();
+    });
     window.addEventListener('resize', () => { if (!exporting) { map.resize(); resizeOverlay(); } });
     renderLandmarksList();
   }
@@ -499,16 +662,75 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     list.innerHTML = '';
     state.landmarks.forEach((lm, idx) => {
       const div = document.createElement('div');
-      div.className = 'lm-item';
+      div.className = `lm-item${lm.visible ? '' : ' hidden-lm'}`;
       div.innerHTML = `
-        <input type="text" value="${lm.name}" placeholder="खास जगह का नाम..." />
-        <button class="btn-x">✕</button>
+        <div class="row" style="gap:4px;">
+          <button class="btn-icon lm-eye ${lm.visible ? '' : 'off'}" title="दिखाएँ / छुपाएँ">${lm.visible ? '👁️' : '🙈'}</button>
+          <input type="text" class="lm-name" value="${lm.name}" placeholder="खास जगह का नाम..." />
+          <button class="btn-icon lm-focus" title="मैप पर इस पिन पर जाएँ">🎯</button>
+          <button class="btn-x" title="हटाएँ">✕</button>
+        </div>
+        <div class="row" style="gap:5px;">
+          <input type="text" class="lm-coords" value="${lm.lat.toFixed(5)}, ${lm.lng.toFixed(5)}" placeholder="lat, lng पेस्ट करें..." title="Exact Coordinates (Google Maps से पेस्ट करें)" />
+          <select class="lm-scale" style="width:74px; flex-shrink:0;" title="इस नाम का साइज़">
+            <option value="0.8" ${lm.scale === 0.8 ? 'selected' : ''}>0.8x</option>
+            <option value="1" ${lm.scale === 1 ? 'selected' : ''}>1.0x</option>
+            <option value="1.25" ${lm.scale === 1.25 ? 'selected' : ''}>1.25x</option>
+            <option value="1.5" ${lm.scale === 1.5 ? 'selected' : ''}>1.5x</option>
+          </select>
+        </div>
       `;
-      div.querySelector('input').addEventListener('input', (e) => { lm.name = e.target.value; });
+
+      div.querySelector('.lm-eye').addEventListener('click', () => {
+        lm.visible = !lm.visible;
+        renderLandmarksList();
+        syncLandmarkMarkers();
+        if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
+      });
+
+      div.querySelector('.lm-name').addEventListener('input', (e) => {
+        lm.name = e.target.value;
+        if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
+      });
+
+      div.querySelector('.lm-focus').addEventListener('click', () => {
+        if (playing) {
+          playing = false;
+          $('btn-play').textContent = '▶ Play';
+          cancelAnimationFrame(rafId);
+        }
+        syncLandmarkMarkers();
+        map.flyTo({ center: [lm.lng, lm.lat], zoom: Math.max(14.5, map.getZoom()), duration: 650 });
+        toast(`🎯 "${lm.name}" पर फोकस — पिन को ड्रैग करके सेट करें!`);
+      });
+
+      div.querySelector('.lm-coords').addEventListener('change', (e) => {
+        const parsed = parseCoords(e.target.value);
+        if (parsed) {
+          lm.lat = parsed.lat;
+          lm.lng = parsed.lng;
+          syncLandmarkMarkers();
+          map.flyTo({ center: [lm.lng, lm.lat], zoom: Math.max(14.2, map.getZoom()), duration: 500 });
+          if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
+          toast('✓ Exact Coordinates सेट हो गए!');
+        } else {
+          toast('सही फॉर्मेट डालें: 25.75280, 82.68810');
+          e.target.value = `${lm.lat.toFixed(5)}, ${lm.lng.toFixed(5)}`;
+        }
+      });
+
+      div.querySelector('.lm-scale').addEventListener('change', (e) => {
+        lm.scale = Number(e.target.value) || 1.0;
+        if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
+      });
+
       div.querySelector('.btn-x').addEventListener('click', () => {
         state.landmarks.splice(idx, 1);
         renderLandmarksList();
+        syncLandmarkMarkers();
+        if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
       });
+
       list.appendChild(div);
     });
   }
@@ -690,8 +912,123 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     });
   }
 
-  function getDynamicZoom(km, activeClip, isEndHold, endHoldFrac) {
-    let target = state.zoom;
+  // ---- NEW: Initial Attention-Grabbing Hook Math ----
+  function computeHookFx(isHook, hookFrac) {
+    const base = {
+      active: false, offX: 0, offY: 0, scaleX: 1, scaleY: 1,
+      extraRot: 0, alpha: 1, zoomAdd: 0, tiltAdd: 0,
+      ringProg: -1, sparksProg: -1
+    };
+    if (!isHook || state.hookMode === 'none') return base;
+    base.active = true;
+    const t = Math.max(0, Math.min(1, hookFrac));
+    const easeOutCubic = 1 - Math.pow(1 - t, 3);
+    const easeInOutCubic = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+
+    if (state.hookMode === 'sky_drop') {
+      base.zoomAdd = (1 - easeOutCubic) * 2.0;
+      base.tiltAdd = (1 - easeOutCubic) * 12;
+      if (t < 0.40) {
+        const p = t / 0.40;
+        const p2 = p * p;
+        base.offY = -230 * (1 - p2);
+        base.scaleX = 1.85 - 0.85 * p2;
+        base.scaleY = 1.95 - 0.95 * p2;
+        base.alpha = Math.min(1, p * 4.5);
+      } else {
+        const q = (t - 0.40) / 0.60;
+        const bounce = Math.exp(-5.0 * q) * Math.cos(q * Math.PI * 3.5);
+        const squash = Math.exp(-5.5 * q) * Math.sin(q * Math.PI * 3.0);
+        base.offY = -Math.abs(bounce) * 34;
+        base.scaleX = 1 + squash * 0.30;
+        base.scaleY = 1 - squash * 0.25;
+        base.ringProg = q;
+        base.sparksProg = q;
+      }
+    } else if (state.hookMode === 'zoom_punch') {
+      base.zoomAdd = (1 - easeInOutCubic) * 2.6;
+      base.tiltAdd = (1 - easeInOutCubic) * 16;
+      const pulse = Math.sin(t * Math.PI);
+      base.scaleX = 1 + pulse * 0.16;
+      base.scaleY = 1 + pulse * 0.16;
+      base.ringProg = t;
+    } else if (state.hookMode === 'hero_spin') {
+      base.zoomAdd = (1 - easeOutCubic) * 1.5;
+      base.tiltAdd = (1 - easeOutCubic) * 10;
+      const c1 = 1.70158, c3 = c1 + 1;
+      const spinEase = 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      base.extraRot = spinEase * Math.PI * 2;
+      base.offY = -Math.sin(t * Math.PI) * 30;
+      const pop = 1 + Math.sin(t * Math.PI) * 0.22;
+      base.scaleX = pop;
+      base.scaleY = pop;
+      base.ringProg = t;
+    } else if (state.hookMode === 'rev_launch') {
+      base.zoomAdd = (1 - easeOutCubic) * 1.4;
+      if (t < 0.68) {
+        const p = t / 0.68;
+        base.offY = 14 * p;
+        base.offX = Math.sin(t * 62) * 2.8 * p;
+        base.scaleX = 1 + 0.12 * p;
+        base.scaleY = 1 - 0.11 * p;
+        base.sparksProg = p;
+      } else {
+        const q = (t - 0.68) / 0.32;
+        const snap = 1 - Math.pow(1 - q, 3);
+        base.offY = 14 * (1 - snap) - Math.sin(q * Math.PI) * 10;
+        base.scaleX = 1 + 0.12 * (1 - snap) - Math.sin(q * Math.PI) * 0.08;
+        base.scaleY = 1 - 0.11 * (1 - snap) + Math.sin(q * Math.PI) * 0.12;
+        base.ringProg = q;
+      }
+    }
+    return base;
+  }
+
+  function drawHookUnderFx(c, x, y, hookFx) {
+    if (!hookFx || !hookFx.active) return;
+
+    // Expanding shockwave / radar ring
+    if (hookFx.ringProg >= 0 && hookFx.ringProg <= 1) {
+      const p = hookFx.ringProg;
+      const alpha = Math.max(0, 1 - p);
+      c.save();
+      c.globalAlpha = alpha * 0.85;
+      const r1 = 14 + p * 68;
+      c.strokeStyle = '#00e5ff';
+      c.lineWidth = Math.max(1.2, 4.5 * (1 - p));
+      c.beginPath(); c.arc(x, y, r1, 0, Math.PI * 2); c.stroke();
+
+      const r2 = 8 + p * 44;
+      c.strokeStyle = '#facc15';
+      c.lineWidth = Math.max(1, 3 * (1 - p));
+      c.beginPath(); c.arc(x, y, r2, 0, Math.PI * 2); c.stroke();
+      c.restore();
+    }
+
+    // Impact / launch sparks
+    if (hookFx.sparksProg >= 0 && hookFx.sparksProg <= 1) {
+      const p = hookFx.sparksProg;
+      const alpha = Math.max(0, 1 - p * 1.1);
+      c.save();
+      c.globalAlpha = alpha;
+      const count = 14;
+      for (let i = 0; i < count; i++) {
+        const a = (i / count) * Math.PI * 2 + 0.3;
+        const dist = 10 + p * (36 + (i % 3) * 16);
+        const sx = x + Math.cos(a) * dist;
+        const sy = y + Math.sin(a) * dist * 0.65;
+        c.fillStyle = i % 2 === 0 ? '#facc15' : '#ffffff';
+        c.beginPath();
+        c.arc(sx, sy, Math.max(1.2, 3.6 * (1 - p)), 0, Math.PI * 2);
+        c.fill();
+      }
+      c.restore();
+    }
+  }
+
+  function getDynamicZoom(km, activeClip, isEndHold, endHoldFrac, hookFx) {
+    let target = state.zoom + (hookFx && hookFx.active ? hookFx.zoomAdd : 0);
+    if (hookFx && hookFx.active) return Math.min(17.5, target);
     if (isEndHold && state.endHoldSec > 0) return Math.min(17.2, state.zoom + endHoldFrac * 1.4);
     if (!state.dynamicZoom || !state.routeTable) return target;
     if (activeClip) return Math.min(17.0, state.zoom + 1.0);
@@ -722,7 +1059,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     c.restore();
   }
 
-  // Smooth Water-Wave Flowing Gradient Border (NO distracting fast dash!)
   function drawFlowingWaveBorder(c, w, h, sec) {
     if (state.borderStyle === 'none') return;
     const bw = Math.max(2, state.borderWidth);
@@ -885,7 +1221,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     c.restore();
   }
 
-  // Draggable Photo Map Pin (supports custom offX / offY!)
   function drawPhotoPin(c, w, h, baseX, baseY, obj, color) {
     if (!obj.name || baseX < -80 || baseX > w + 80 || baseY < -80 || baseY > h + 80) return;
     const x = baseX + (obj.offX || 0);
@@ -895,7 +1230,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     const stemH = Math.round(14 * s);
     const cy = y - stemH - r;
 
-    // Optional thin connector line when pin has been dragged away from exact GPS point
     if (Math.hypot(obj.offX || 0, obj.offY || 0) > 4) {
       c.save();
       c.strokeStyle = 'rgba(255,255,255,0.6)';
@@ -945,21 +1279,66 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     return rect;
   }
 
-  // Subtle Nearby Landmarks in Hindi
-  function drawLandmarks(c, w, h) {
+  // ---- UPGRADED: Nearby Landmarks with Font, Color, Style & Proximity Visibility ----
+  function drawLandmarks(c, w, h, vehLat, vehLng) {
     if (!state.showLandmarks) return;
     c.save();
-    c.font = '500 10.5px "Noto Sans Devanagari", "Inter", sans-serif';
     c.textAlign = 'center';
     c.textBaseline = 'middle';
+
     state.landmarks.forEach((lm) => {
-      if (!lm.name) return;
+      if (!lm.name || !lm.visible) return;
       const pt = map.project([lm.lng, lm.lat]);
-      if (pt.x < 10 || pt.x > w - 10 || pt.y < 55 || pt.y > h - 24) return;
-      c.fillStyle = 'rgba(255,255,255,0.68)';
-      c.shadowColor = 'rgba(0,0,0,0.88)';
-      c.shadowBlur = 4;
-      c.fillText(`• ${lm.name}`, pt.x, pt.y);
+      if (pt.x < 10 || pt.x > w - 10 || pt.y < 58 || pt.y > h - 22) return;
+
+      let alpha = 0.92;
+      let proxScale = 1.0;
+
+      if (state.lmVis === 'proximity' && Number.isFinite(vehLat) && Number.isFinite(vehLng)) {
+        const dKm = haversineKm(vehLat, vehLng, lm.lat, lm.lng);
+        if (dKm > state.lmRadiusKm) return;
+        const prox = 1 - dKm / state.lmRadiusKm;
+        alpha = Math.min(1, prox * 2.4);
+        proxScale = 0.88 + prox * 0.22;
+      }
+
+      const fontSize = Math.round(state.lmSize * (lm.scale || 1.0) * proxScale);
+      const fontSpec = `700 ${fontSize}px "${state.lmFont}", "Noto Sans Devanagari", "Inter", sans-serif`;
+
+      c.save();
+      c.globalAlpha = alpha;
+      c.font = fontSpec;
+      const labelTxt = lm.name;
+      const tw = c.measureText(labelTxt).width;
+
+      // Subtle anchor dot at exact GPS point
+      c.fillStyle = state.lmStyle === 'gold' ? '#facc15' : '#00e5ff';
+      c.strokeStyle = 'rgba(0,0,0,0.8)';
+      c.lineWidth = 1.2;
+      c.beginPath(); c.arc(pt.x, pt.y, 3.2, 0, Math.PI * 2); c.fill(); c.stroke();
+
+      const ty = pt.y - Math.max(12, fontSize * 0.95);
+
+      if (state.lmStyle === 'pill' || state.lmStyle === 'gold') {
+        const padX = 8, padY = 4;
+        const bw = tw + padX * 2;
+        const bh = fontSize + padY * 2;
+        c.fillStyle = state.lmStyle === 'gold' ? 'rgba(20, 14, 4, 0.86)' : 'rgba(9, 13, 22, 0.78)';
+        c.strokeStyle = state.lmStyle === 'gold' ? '#facc15' : 'rgba(255,255,255,0.28)';
+        c.lineWidth = 1.2;
+        c.beginPath(); c.roundRect(pt.x - bw / 2, ty - bh / 2, bw, bh, 7); c.fill(); c.stroke();
+        c.fillStyle = state.lmStyle === 'gold' ? '#fef08a' : state.lmColor;
+        c.fillText(labelTxt, pt.x, ty + 0.5);
+      } else {
+        // Clean Halo Glow style
+        c.lineWidth = 3.2;
+        c.strokeStyle = 'rgba(0, 0, 0, 0.85)';
+        c.lineJoin = 'round';
+        c.strokeText(labelTxt, pt.x, ty);
+        c.fillStyle = state.lmColor;
+        c.fillText(labelTxt, pt.x, ty);
+      }
+      c.restore();
     });
     c.restore();
   }
@@ -981,29 +1360,187 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     c.restore();
   }
 
-  function drawConfettiBurst(c, cx, cy, ageSec, isBig = false) {
-    const dur = isBig ? 2.6 : 1.25;
+  // ---- UPGRADED: Premium Vector Shapes for Deluxe Celebration Confetti ----
+  function drawMiniGift(c, size, pal) {
+    const s = size;
+    c.fillStyle = pal.box;
+    c.beginPath(); c.roundRect(-s / 2, -s / 2, s, s, 2); c.fill();
+    c.fillStyle = pal.rib;
+    c.fillRect(-s * 0.14, -s / 2, s * 0.28, s);
+    c.fillRect(-s / 2, -s * 0.14, s, s * 0.28);
+    // Cute bow loops on top
+    c.strokeStyle = pal.rib;
+    c.lineWidth = 1.4;
+    c.beginPath();
+    c.arc(-s * 0.2, -s * 0.55, s * 0.18, 0, Math.PI * 2);
+    c.arc(s * 0.2, -s * 0.55, s * 0.18, 0, Math.PI * 2);
+    c.stroke();
+  }
+
+  function drawFlower(c, r, petalColor) {
+    c.fillStyle = petalColor;
+    for (let k = 0; k < 5; k++) {
+      const a = (k * Math.PI * 2) / 5;
+      c.beginPath();
+      c.ellipse(Math.cos(a) * r * 0.52, Math.sin(a) * r * 0.52, r * 0.42, r * 0.26, a, 0, Math.PI * 2);
+      c.fill();
+    }
+    c.fillStyle = '#fef08a';
+    c.beginPath(); c.arc(0, 0, r * 0.26, 0, Math.PI * 2); c.fill();
+  }
+
+  function drawSparkleStar(c, r, color) {
+    c.fillStyle = color;
+    c.beginPath();
+    for (let k = 0; k < 8; k++) {
+      const a = (k * Math.PI) / 4;
+      const rad = k % 2 === 0 ? r : r * 0.35;
+      if (k === 0) c.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
+      else c.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+    }
+    c.closePath();
+    c.fill();
+  }
+
+  function drawPetal(c, r, color) {
+    c.fillStyle = color;
+    c.beginPath();
+    c.ellipse(0, 0, r * 0.72, r * 0.36, 0, 0, Math.PI * 2);
+    c.fill();
+  }
+
+  function renderConfettiParticle(c, px, py, rot, flip, size, kind, idx) {
+    c.save();
+    c.translate(px, py);
+    c.rotate(rot);
+
+    if (kind === 'gift') {
+      drawMiniGift(c, size * 1.15, GIFT_PALETTES[idx % GIFT_PALETTES.length]);
+    } else if (kind === 'flower') {
+      drawFlower(c, size * 0.72, FLOWER_COLORS[idx % FLOWER_COLORS.length]);
+    } else if (kind === 'petal') {
+      c.scale(1, Math.max(0.28, Math.abs(Math.cos(flip))));
+      drawPetal(c, size * 0.75, FLOWER_COLORS[idx % FLOWER_COLORS.length]);
+    } else if (kind === 'star') {
+      drawSparkleStar(c, size * 0.65, idx % 2 === 0 ? '#fef08a' : '#ffffff');
+    } else {
+      // 3D Tumbling Gradient Foil Ribbon
+      const scaleY = Math.max(0.22, Math.abs(Math.cos(flip)));
+      c.scale(1, scaleY);
+      const colA = CONFETTI_COLORS[idx % CONFETTI_COLORS.length];
+      const colB = CONFETTI_COLORS[(idx + 2) % CONFETTI_COLORS.length];
+      const grad = c.createLinearGradient(-size / 2, 0, size / 2, 0);
+      grad.addColorStop(0, colA);
+      grad.addColorStop(0.5, '#ffffff');
+      grad.addColorStop(1, colB);
+      c.fillStyle = grad;
+      c.fillRect(-size / 2, -size * 0.28, size, size * 0.56);
+    }
+    c.restore();
+  }
+
+  function pickParticleKind(i) {
+    if (state.confettiTheme === 'flowers_gold') {
+      const m = i % 10;
+      if (m < 4) return 'flower';
+      if (m < 7) return 'petal';
+      if (m < 9) return 'foil';
+      return 'star';
+    }
+    if (state.confettiTheme === 'neon_party') {
+      const m = i % 10;
+      if (m < 6) return 'foil';
+      if (m < 9) return 'star';
+      return 'gift';
+    }
+    // festive_deluxe (Gifts + Flowers + Foil + Stars)
+    const m = i % 12;
+    if (m < 2) return 'gift';
+    if (m < 5) return 'flower';
+    if (m < 7) return 'petal';
+    if (m < 10) return 'foil';
+    return 'star';
+  }
+
+  function drawConfettiBurst(c, cx, cy, ageSec, isBig = false, w = 400, h = 700) {
+    const dur = isBig ? 3.2 : 1.35;
     if (ageSec < 0 || ageSec > dur) return;
     const t = ageSec / dur;
-    const alpha = 1 - Math.pow(t, 2.2);
-    const count = isBig ? 90 : 34;
+    const alpha = Math.max(0, 1 - Math.pow(t, 2.4));
+
     c.save();
-    c.globalAlpha = Math.max(0, alpha);
-    for (let i = 0; i < count; i++) {
-      const seed = (i + 1) * 137.508;
-      const angle = (seed % 360) * (Math.PI / 180);
-      const speed = (isBig ? 95 : 55) + ((i * 37) % (isBig ? 175 : 85));
-      const px = cx + Math.cos(angle) * speed * t;
-      const py = cy + Math.sin(angle) * speed * t - (isBig ? 95 : 42) * t + (isBig ? 190 : 95) * t * t;
-      const rot = seed + ageSec * (i % 2 === 0 ? 7 : -7);
-      const size = isBig ? 11 : 8;
+
+    // Expanding Golden Celebration Glow Ring at destination
+    if (isBig && ageSec < 0.9) {
+      const rp = ageSec / 0.9;
       c.save();
-      c.translate(px, py);
-      c.rotate(rot);
-      c.fillStyle = CONFETTI_COLORS[i % CONFETTI_COLORS.length];
-      c.fillRect(-size / 2, -size * 0.28, size, size * 0.56);
+      c.globalAlpha = (1 - rp) * 0.65;
+      const g = c.createRadialGradient(cx, cy, 4, cx, cy, 24 + rp * 120);
+      g.addColorStop(0, 'rgba(250, 204, 21, 0.7)');
+      g.addColorStop(0.55, 'rgba(0, 229, 255, 0.35)');
+      g.addColorStop(1, 'rgba(250, 204, 21, 0)');
+      c.fillStyle = g;
+      c.beginPath(); c.arc(cx, cy, 24 + rp * 120, 0, Math.PI * 2); c.fill();
       c.restore();
     }
+
+    // 1. Center Fountain Burst
+    c.globalAlpha = alpha;
+    const centerCount = isBig ? 75 : 34;
+    for (let i = 0; i < centerCount; i++) {
+      const seed = (i + 1) * 137.508;
+      const angle = (seed % 360) * (Math.PI / 180);
+      const speed = (isBig ? 105 : 58) + ((i * 41) % (isBig ? 210 : 88));
+      const drag = 1 - Math.exp(-2.2 * ageSec);
+      const sway = Math.sin(ageSec * (3.5 + (i % 4)) + seed) * (isBig ? 14 : 6) * t;
+      const px = cx + Math.cos(angle) * speed * drag * 0.85 + sway;
+      const py = cy + Math.sin(angle) * speed * drag * 0.85 - (isBig ? 120 : 48) * drag + (isBig ? 235 : 105) * t * t;
+      const rot = seed + ageSec * (i % 2 === 0 ? 5.5 : -5.5);
+      const flip = seed + ageSec * (6.5 + (i % 5));
+      const size = isBig ? (10 + (i % 5) * 1.4) : 8.5;
+      const kind = isBig ? pickParticleKind(i) : (i % 4 === 0 ? 'star' : 'foil');
+      renderConfettiParticle(c, px, py, rot, flip, size, kind, i);
+    }
+
+    // 2. Dual Side Cannons (Fills the ENTIRE screen with Gifts, Flowers & Gradient Foil!)
+    if (isBig && ageSec > 0.18) {
+      const cAge = ageSec - 0.18;
+      const cDur = dur - 0.18;
+      const ct = Math.min(1, cAge / cDur);
+      const cAlpha = Math.max(0, 1 - Math.pow(ct, 2.3));
+      c.globalAlpha = cAlpha;
+
+      const cannons = [
+        { ox: 0, oy: h * 0.84, dirX: 1 },
+        { ox: w, oy: h * 0.84, dirX: -1 }
+      ];
+
+      cannons.forEach((cn, cIdx) => {
+        const perCannon = 58;
+        for (let i = 0; i < perCannon; i++) {
+          const idx = cIdx * 100 + i;
+          const seed = (idx + 7) * 97.31;
+          const spreadDeg = 22 + ((i * 29) % 58); // 22° to 80° upward inward
+          const rad = toRad(spreadDeg);
+          const v0 = (Math.min(w, h) * 0.62) + ((i * 53) % Math.round(Math.min(w, h) * 0.72));
+          const vx = Math.cos(rad) * v0 * cn.dirX;
+          const vy = -Math.sin(rad) * v0 * 1.25;
+          const drag = (1 - Math.exp(-1.65 * cAge)) / 1.65;
+          const sway = Math.sin(cAge * (3.2 + (i % 5)) + seed) * 18 * ct;
+
+          const px = cn.ox + vx * drag + sway;
+          const py = cn.oy + vy * drag + 260 * ct * ct;
+          if (px < -30 || px > w + 30 || py < -30 || py > h + 30) continue;
+
+          const rot = seed + cAge * (i % 2 === 0 ? 4.8 : -4.8);
+          const flip = seed + cAge * (5.5 + (i % 6));
+          const size = 10.5 + (i % 5) * 1.5;
+          const kind = pickParticleKind(idx);
+          renderConfettiParticle(c, px, py, rot, flip, size, kind, idx);
+        }
+      });
+    }
+
     c.restore();
   }
 
@@ -1130,28 +1667,42 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     c.beginPath(); c.arc(0, -3, 4.5, 0, Math.PI * 2); c.fill(); c.stroke();
   }
 
-  function drawVehicleSprite(c, x, y, ang, scale = 1, braking = false, sec = 0) {
+  function drawVehicleSprite(c, x, y, ang, scale = 1, braking = false, sec = 0, hookFx = null) {
     const s = scale * state.carSize;
+    const hx = hookFx ? hookFx.offX : 0;
+    const hy = hookFx ? hookFx.offY : 0;
+    const hsx = hookFx ? hookFx.scaleX : 1;
+    const hsy = hookFx ? hookFx.scaleY : 1;
+    const hRot = hookFx ? hookFx.extraRot : 0;
+    const hAlpha = hookFx ? hookFx.alpha : 1;
 
-    // 3D .GLB Model Rendering via offscreen Three.js!
+    if (hookFx && hookFx.active) {
+      drawHookUnderFx(c, x, y, hookFx);
+    }
+
+    // 3D .GLB Model Rendering via offscreen Three.js
     if (state.vehicle === 'custom' && state.customType === 'glb' && glbRoot) {
-      const snap = renderGlbSnapshot(ang, sec);
+      const snap = renderGlbSnapshot(ang + hRot, sec, smoothTilt);
       if (snap) {
         const size = Math.round(68 * s);
         c.save();
-        c.drawImage(snap, x - size / 2, y - size / 2, size, size);
+        c.globalAlpha = hAlpha;
+        c.translate(x + hx, y + hy);
+        c.scale(hsx, hsy);
+        c.drawImage(snap, -size / 2, -size / 2, size, size);
         c.restore();
       }
       return;
     }
 
-    const tiltRatio = Math.max(0, Math.min(1, state.tilt / 70));
+    const tiltRatio = Math.max(0, Math.min(1, smoothTilt / 70));
     const squashY = 1 - tiltRatio * 0.22;
 
     c.save();
-    c.translate(x, y);
-    c.rotate(ang);
-    c.scale(s, s * squashY);
+    c.globalAlpha = hAlpha;
+    c.translate(x + hx, y + hy);
+    c.rotate(ang + hRot);
+    c.scale(s * hsx, s * squashY * hsy);
 
     if (state.vehicle === 'custom' && state.customType === 'image' && state.customVehImg) {
       const im = state.customVehImg;
@@ -1211,13 +1762,13 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     c.restore();
   }
 
-  function drawOverlayOn(c, w, h, mapCanvas, carX, carY, ang, curKm, totalKm, driveFrac, spdFactor, curSec, endHoldFrac, activeClip, clipLocalSec, clipSlotSec, includeAttribution) {
+  function drawOverlayOn(c, w, h, mapCanvas, carX, carY, ang, curKm, totalKm, driveFrac, spdFactor, curSec, driveSec, endHoldFrac, activeClip, clipLocalSec, clipSlotSec, includeAttribution, vehLat, vehLng, hookFx) {
     c.clearRect(0, 0, w, h);
     lastClipRect = null;
     lastStartPinRect = null;
     lastEndPinRect = null;
 
-    const braking = spdFactor < 0.70;
+    const braking = !hookFx?.active && spdFactor < 0.70;
     const hasMedia = Boolean(activeClip && (activeClip.videoEl || activeClip.imgEl));
     const fadeSec = 0.22;
     let alpha = 0;
@@ -1239,8 +1790,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     const isPipSwap = Boolean(hasMedia && !videoFinished && alpha > 0.02 && activeClip.position === 'pip_full');
 
     if (!isPipSwap) {
-      drawLandmarks(c, w, h);
-      drawVehicleSprite(c, carX, carY, ang, 1.0, braking, curSec);
+      drawLandmarks(c, w, h, vehLat, vehLng);
+      drawVehicleSprite(c, carX, carY, ang, 1.0, braking, curSec, hookFx);
 
       const sPt = map.project([state.start.lng, state.start.lat]);
       const ePt = map.project([state.end.lng, state.end.lat]);
@@ -1257,12 +1808,12 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
         if (st.confetti && passed) {
           if (stopPassTimes[st.id] === undefined) stopPassTimes[st.id] = curSec;
           const age = curSec - stopPassTimes[st.id];
-          if (age >= 0 && age <= 1.25) drawConfettiBurst(c, pt.x, pt.y - 26, age, false);
+          if (age >= 0 && age <= 1.35) drawConfettiBurst(c, pt.x, pt.y - 26, age, false, w, h);
         }
       });
 
-      if (state.showEndConfetti && curSec >= state.durationSec - 0.1) {
-        drawConfettiBurst(c, ePt.x, ePt.y - 30, curSec - (state.durationSec - 0.1), true);
+      if (state.showEndConfetti && driveSec >= state.durationSec - 0.1) {
+        drawConfettiBurst(c, ePt.x, ePt.y - 30, driveSec - (state.durationSec - 0.1), true, w, h);
       }
     }
 
@@ -1310,7 +1861,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
             }
           });
 
-          drawVehicleSprite(c, px + pw * (carX / w), py + ph * (carY / h), ang, 0.45, braking, curSec);
+          drawVehicleSprite(c, px + pw * (carX / w), py + ph * (carY / h), ang, 0.45, braking, curSec, null);
           c.restore();
 
           c.strokeStyle = '#00e5ff'; c.lineWidth = 2;
@@ -1350,15 +1901,12 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     drawTopDistanceBar(c, w, curKm, totalKm, driveFrac);
     drawEndSummaryCard(c, w, h, endHoldFrac, totalKm);
 
-    if (!exporting && (lastClipRect || lastSummaryRect || lastStartPinRect || lastEndPinRect)) {
-      canvas.classList.add('draggable');
-      $('drag-pill').classList.toggle('hidden', !(lastClipRect || lastSummaryRect));
+    if (!exporting && (lastClipRect || lastSummaryRect)) {
+      $('drag-pill').classList.remove('hidden');
     } else {
-      canvas.classList.remove('draggable');
       $('drag-pill').classList.add('hidden');
     }
 
-    // Subtle THIN low-profile copyright attribution (no chunky box)
     if (includeAttribution) {
       c.save();
       c.font = '400 7.5px Inter, sans-serif';
@@ -1371,7 +1919,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
       c.restore();
     }
 
-    // Smooth Water-Wave Flowing Gradient Border!
     drawFlowingWaveBorder(c, w, h, curSec);
   }
 
@@ -1392,14 +1939,22 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     const tbl = state.routeTable;
     if (!tbl) return { activeClip: null, clipLocalSec: 0 };
 
-    const isEndHold = sec > state.durationSec;
+    const hookDur = getHookDurationSec();
+    const isHook = hookDur > 0 && sec < hookDur;
+    const hookFrac = isHook ? Math.min(1, Math.max(0, sec / hookDur)) : 1;
+    const hookFx = computeHookFx(isHook, hookFrac);
+
+    const driveSec = Math.max(0, sec - hookDur);
+    const isEndHold = driveSec > state.durationSec;
     const endHoldFrac = isEndHold && state.endHoldSec > 0
-      ? Math.min(1, (sec - state.durationSec) / state.endHoldSec)
+      ? Math.min(1, (driveSec - state.durationSec) / state.endHoldSec)
       : 0;
-    const timeFrac = Math.min(1, Math.max(0, sec / state.durationSec));
-    const { distFrac: driveFrac, speedFactor } = mapTimeToDistAndSpeed(timeFrac);
-    curSpeedFactor = isEndHold ? 0 : speedFactor;
-    animPhase += dtHint * (1.2 + curSpeedFactor * 4.5);
+    const timeFrac = Math.min(1, Math.max(0, driveSec / state.durationSec));
+    const { distFrac: driveFrac, speedFactor } = isHook
+      ? { distFrac: 0, speedFactor: 0 }
+      : mapTimeToDistAndSpeed(timeFrac);
+    curSpeedFactor = (isEndHold || isHook) ? 0 : speedFactor;
+    animPhase += dtHint * (isHook ? 2.5 : (1.2 + curSpeedFactor * 4.5));
 
     const km = driveFrac * tbl.totalKm;
 
@@ -1409,15 +1964,18 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
     const s = sampleAt(tbl, km);
     const ahead = sampleAt(tbl, Math.min(tbl.totalKm, km + 0.05));
-    const { clip: activeClip, clipLocalSec, clipSlotSec } = isEndHold
+    const { clip: activeClip, clipLocalSec, clipSlotSec } = (isEndHold || isHook)
       ? { clip: null, clipLocalSec: 0, clipSlotSec: 0 }
       : findActiveClip(km);
 
-    const kZoom = 1 - Math.exp(-3.0 * dtHint);
+    const kZoom = 1 - Math.exp(-3.4 * dtHint);
     const kBear = 1 - Math.exp(-2.2 * dtHint);
 
-    const targetZoom = getDynamicZoom(km, activeClip, isEndHold, endHoldFrac);
-    smoothZoom = instant ? targetZoom : smoothZoom + (targetZoom - smoothZoom) * kZoom;
+    const targetZoom = getDynamicZoom(km, activeClip, isEndHold, endHoldFrac, hookFx);
+    smoothZoom = (instant || isHook) ? targetZoom : smoothZoom + (targetZoom - smoothZoom) * kZoom;
+
+    const targetTilt = Math.min(70, state.tilt + (hookFx.active ? hookFx.tiltAdd : 0));
+    smoothTilt = (instant || isHook) ? targetTilt : smoothTilt + (targetTilt - smoothTilt) * kZoom;
 
     const targetBearing = state.cameraMode === 'north' ? 0 : getLookAheadBearing(tbl, km);
     smoothBearing = instant ? targetBearing : lerpAngle(smoothBearing, targetBearing, kBear);
@@ -1428,7 +1986,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     map.jumpTo({
       center: [s.lng, s.lat],
       zoom: smoothZoom,
-      pitch: state.tilt,
+      pitch: smoothTilt,
       bearing: smoothBearing,
       padding: { top: shiftDownPx * 2, bottom: 0, left: 0, right: 0 }
     });
@@ -1481,11 +2039,15 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
       driveFrac,
       curSpeedFactor,
       sec,
+      driveSec,
       endHoldFrac,
       activeClip,
       clipLocalSec,
       clipSlotSec,
-      exporting
+      exporting,
+      s.lat,
+      s.lng,
+      hookFx
     );
 
     const totalSec = getTotalTimelineSec();
@@ -1505,16 +2067,18 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     if (elapsedSec >= totalSec) {
       playing = false;
       $('btn-play').textContent = '▶ Play';
+      syncLandmarkMarkers();
       return;
     }
     rafId = requestAnimationFrame(loop);
   }
 
-  // Interactive Dragging for Clip Card, Summary Card, Start Pin, AND End Pin!
+  // ---- Non-blocking Overlay Dragging (Allows Free Map Panning & Double-Click Pinning!) ----
   function hitTest(r, mx, my) {
     return r && mx >= r.cx && mx <= r.cx + r.cw && my >= r.cy && my <= r.cy + r.ch;
   }
-  canvas.addEventListener('mousedown', (e) => {
+
+  frame.addEventListener('mousedown', (e) => {
     if (exporting) return;
     const rect = canvas.getBoundingClientRect();
     const mx = e.clientX - rect.left;
@@ -1524,7 +2088,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
       dragTarget = 'summary';
       dragOffsetX = mx - (lastSummaryRect.cx + lastSummaryRect.cw / 2);
       dragOffsetY = my - (lastSummaryRect.cy + lastSummaryRect.ch / 2);
-      e.preventDefault();
+      e.stopPropagation(); e.preventDefault();
       return;
     }
     if (hitTest(lastClipRect, mx, my)) {
@@ -1532,23 +2096,24 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
       dragOffsetX = mx - (lastClipRect.cx + lastClipRect.cw / 2);
       dragOffsetY = my - (lastClipRect.cy + lastClipRect.ch / 2);
       lastClipRect.clip.position = 'custom';
-      e.preventDefault();
+      e.stopPropagation(); e.preventDefault();
       return;
     }
     if (hitTest(lastEndPinRect, mx, my)) {
       dragTarget = 'endPin';
       dragOffsetX = mx - state.end.offX;
       dragOffsetY = my - state.end.offY;
-      e.preventDefault();
+      e.stopPropagation(); e.preventDefault();
       return;
     }
     if (hitTest(lastStartPinRect, mx, my)) {
       dragTarget = 'startPin';
       dragOffsetX = mx - state.start.offX;
       dragOffsetY = my - state.start.offY;
-      e.preventDefault();
+      e.stopPropagation(); e.preventDefault();
     }
-  });
+  }, true);
+
   window.addEventListener('mousemove', (e) => {
     if (!dragTarget) return;
     const rect = canvas.getBoundingClientRect();
@@ -1600,17 +2165,20 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
       renderClipsList();
       elapsedSec = 0;
       smoothZoom = state.zoom;
+      smoothTilt = state.tilt;
       smoothBearing = state.cameraMode === 'north' ? 0 : getLookAheadBearing(state.routeTable, 0);
       lastTs = null;
       playing = true;
+      syncLandmarkMarkers();
       $('btn-play').disabled = false;
       $('btn-replay').disabled = false;
       $('scrubber').disabled = false;
       $('btn-export').disabled = false;
       $('btn-play').textContent = '❚❚ Pause';
+      updateExportButtonLabel();
       cancelAnimationFrame(rafId);
       rafId = requestAnimationFrame(loop);
-      toast('✓ Route तैयार है — .GLB 3D Model, Wave Border & Landmarks चालू!');
+      toast('✓ Route तैयार! Initial Hook + Deluxe Confetti चालू!');
     } catch {
       toast('रास्ता नहीं मिला — Start/End लोकेशन चेक करें।');
     } finally {
@@ -1666,6 +2234,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     exporting = true;
     abortExport = false;
     playing = false;
+    syncLandmarkMarkers();
     stopPassTimes = {};
     glbClockPrev = startSec;
     cancelAnimationFrame(rafId);
@@ -1691,7 +2260,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     comp.height = outH;
     const compCtx = comp.getContext('2d', { alpha: false });
     const mapCanvas = map.getCanvas();
-    const fileBase = `mapstudio-step10-${state.vehicle}-${fps}fps-${startSec}s-to-${startSec + lenSec}s.mp4`;
+    const fileBase = `mapstudio-step11-${state.vehicle}-${fps}fps-${startSec}s-to-${startSec + lenSec}s.mp4`;
 
     try {
       const muxer = new Mp4Muxer.Muxer({
@@ -1718,12 +2287,15 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
       const frameUs = Math.round(1_000_000 / fps);
       const dtStep = 1 / fps;
+      const hookDur = getHookDurationSec();
+
       for (let i = 0; i <= totalFrames && !failed && !abortExport; i++) {
         const curSec = startSec + i / fps;
-        const timeFrac = Math.min(1, curSec / state.durationSec);
-        const { distFrac } = mapTimeToDistAndSpeed(timeFrac);
+        const driveSec = Math.max(0, curSec - hookDur);
+        const timeFrac = Math.min(1, driveSec / state.durationSec);
+        const { distFrac } = curSec < hookDur ? { distFrac: 0 } : mapTimeToDistAndSpeed(timeFrac);
         const preKm = distFrac * state.routeTable.totalKm;
-        const preInfo = curSec <= state.durationSec ? findActiveClip(preKm) : { clip: null, clipLocalSec: 0 };
+        const preInfo = (curSec >= hookDur && driveSec <= state.durationSec) ? findActiveClip(preKm) : { clip: null, clipLocalSec: 0 };
         if (preInfo?.clip?.videoEl && preInfo.clipLocalSec <= (preInfo.clip.mediaDurSec || 999)) {
           await seekVideoExact(preInfo.clip.videoEl, preInfo.clipLocalSec);
         }
@@ -1769,6 +2341,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
       map.setPixelRatio(window.devicePixelRatio || 1);
       map.resize();
       resizeOverlay();
+      syncLandmarkMarkers();
       $('btn-export').disabled = false;
       $('btn-stop-export').classList.add('hidden');
       $('rec-badge').classList.add('hidden');
@@ -1787,7 +2360,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     URL.revokeObjectURL(url);
   }
 
-  // Photo Pin Uploads
+  // ---- Event Listeners ----
   $('start-pin-img').addEventListener('change', (e) => {
     const f = e.target.files?.[0];
     if (!f) return;
@@ -1808,6 +2381,19 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
   });
 
+  // Initial Hook Controls
+  $('opt-hook-mode').addEventListener('change', (e) => {
+    state.hookMode = e.target.value;
+    $('hook-sec-row').classList.toggle('disabled-row', state.hookMode === 'none');
+    updateExportButtonLabel();
+    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
+  });
+  $('opt-hook-sec').addEventListener('input', (e) => {
+    state.hookSec = Number(e.target.value);
+    $('val-hook-sec').textContent = `${state.hookSec.toFixed(1)}s`;
+    updateExportButtonLabel();
+  });
+
   // Border Controls
   $('opt-border-style').addEventListener('change', (e) => {
     state.borderStyle = e.target.value;
@@ -1818,17 +2404,58 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
   });
 
-  // Landmark Controls
+  // Nearby Landmarks Controls
   $('opt-show-landmarks').addEventListener('change', (e) => {
     state.showLandmarks = e.target.checked;
+    syncLandmarkMarkers();
     if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
+  });
+  $('opt-dblclick-pin').addEventListener('change', (e) => {
+    state.dblClickPin = e.target.checked;
+    if (map) {
+      if (state.dblClickPin) map.doubleClickZoom.disable();
+      else map.doubleClickZoom.enable();
+    }
   });
   $('btn-add-landmark').addEventListener('click', () => {
     const c = map.getCenter();
-    state.landmarks.push({ id: `lm_${Date.now()}`, name: 'खास जगह', lat: c.lat, lng: c.lng });
-    renderLandmarksList();
+    addLandmarkAt(c.lat, c.lng, null);
+  });
+  $('btn-auto-landmarks').addEventListener('click', autoFetchLandmarksAlongRoute);
+
+  $('opt-lm-font').addEventListener('change', (e) => {
+    state.lmFont = e.target.value;
     if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
-    toast('मैप के केंद्र पर जगह जोड़ दी गई — नाम एडिट करें!');
+  });
+  $('opt-lm-style').addEventListener('change', (e) => {
+    state.lmStyle = e.target.value;
+    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
+  });
+  $('opt-lm-size').addEventListener('input', (e) => {
+    state.lmSize = Number(e.target.value);
+    $('val-lm-size').textContent = `${state.lmSize}px`;
+    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
+  });
+  $('opt-lm-color').addEventListener('input', (e) => {
+    state.lmColor = e.target.value;
+    $('val-lm-color').textContent = state.lmColor;
+    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
+  });
+  $('opt-lm-vis').addEventListener('change', (e) => {
+    state.lmVis = e.target.value;
+    $('lm-radius-row').classList.toggle('disabled-row', state.lmVis !== 'proximity');
+    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
+  });
+  $('opt-lm-radius').addEventListener('input', (e) => {
+    state.lmRadiusKm = Number(e.target.value);
+    $('val-lm-radius').textContent = `${state.lmRadiusKm.toFixed(1)} km`;
+    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
+  });
+
+  // Confetti Theme
+  $('opt-confetti-theme').addEventListener('change', (e) => {
+    state.confettiTheme = e.target.value;
+    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
   });
 
   // Vehicle Buttons + GLB / 2D Custom Upload
@@ -1898,13 +2525,13 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     state.pickTarget = 'start';
     $('btn-pick-start').classList.add('active');
     $('btn-pick-end').classList.remove('active');
-    toast('मैप पर क्लिक करके Start चुनें');
+    toast('मैप पर सिंगल क्लिक करके Start चुनें');
   });
   $('btn-pick-end').addEventListener('click', () => {
     state.pickTarget = 'end';
     $('btn-pick-end').classList.add('active');
     $('btn-pick-start').classList.remove('active');
-    toast('मैप पर क्लिक करके End चुनें');
+    toast('मैप पर सिंगल क्लिक करके End चुनें');
   });
 
   $('ori-vertical').addEventListener('click', () => {
@@ -2051,12 +2678,14 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     playing = !playing;
     lastTs = null;
     $('btn-play').textContent = playing ? '❚❚ Pause' : '▶ Play';
+    syncLandmarkMarkers();
     if (playing) rafId = requestAnimationFrame(loop);
   });
   $('btn-replay').addEventListener('click', () => {
     if (!state.routeTable) return;
     elapsedSec = 0; stopPassTimes = {}; lastTs = null; playing = true;
     $('btn-play').textContent = '❚❚ Pause';
+    syncLandmarkMarkers();
     cancelAnimationFrame(rafId);
     rafId = requestAnimationFrame(loop);
   });
