@@ -8,16 +8,20 @@
     orientation: 'vertical',
     cameraMode: 'follow',      // 'follow' | 'north'
     showCompass: true,         // active ONLY in North-Up
+    showTopBar: true,          // Top Start->End Distance Progress Bar with mini car
     dynamicZoom: true,
     zoom: 14.2,
     tilt: 50,                  // 0 - 70°
-    carSize: 1.0,              // 0.6 - 2.0
+    carSize: 0.9,              // 0.6 - 2.0
     durationSec: 24,
+    slowStart: true,
+    pickupSec: 1.5,            // 0 - 4s gradual acceleration
+    turnSlow: true,            // gentle slowdown on bends & smooth braking at end
     endHoldSec: 0,
     expStartSec: 0,
     expLengthSec: 10,
-    stops: [],                 // { id, name, km, color: 'green'|'yellow'|'blue'|'red'|'pill' }
-    clips: [],                 // { id, startKm, endKm, label, position, sizePct, pipCorner, type, url, mediaDurSec, imgEl, videoEl }
+    stops: [],                 // { id, name, km, color, confetti }
+    clips: [],                 // { id, startKm, endKm, label, position, xPct, yPct, sizePct, pipCorner, type, url, mediaDurSec, imgEl, videoEl }
     routeTable: null
   };
 
@@ -33,6 +37,16 @@
   let smoothAngle = 0;
   let smoothBearing = 0;
   let smoothZoom = state.zoom;
+
+  // Confetti particle bursts per stop (deterministic using elapsedSec so export matches preview!)
+  const CONFETTI_COLORS = ['#facc15', '#22c55e', '#00e5ff', '#f97316', '#ec4899', '#ffffff'];
+  let stopPassTimes = {}; // stopId -> sec when car passed stop
+
+  // Preview Dragging state for active clip card
+  let lastClipRect = null; // { clip, cx, cy, cw, ch }
+  let isDraggingClip = false;
+  let dragOffsetX = 0;
+  let dragOffsetY = 0;
 
   const canvas = $('car-canvas');
   const ctx = canvas.getContext('2d');
@@ -69,18 +83,17 @@
   function angleDiff(a, b) { return Math.abs(((b - a + 540) % 360) - 180); }
   function lerpAngle(a, b, t) { return (a + (((b - a + 540) % 360) - 180) * t + 360) % 360; }
 
-  // Chaikin's Corner-Cutting Algorithm: rounds sharp 90° map corners into smooth highway curves!
   function smoothRouteCorners(rawCoords, iterations = 2) {
     if (!Array.isArray(rawCoords) || rawCoords.length < 3) return rawCoords;
     let pts = rawCoords.slice();
     for (let it = 0; it < iterations; it++) {
       const next = [pts[0]];
       for (let i = 0; i < pts.length - 1; i++) {
-        const a = pts[i];
-        const b = pts[i + 1];
-        const q = [a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25];
-        const r = [a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75];
-        next.push(q, r);
+        const a = pts[i], b = pts[i + 1];
+        next.push(
+          [a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25],
+          [a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]
+        );
       }
       next.push(pts[pts.length - 1]);
       pts = next;
@@ -111,6 +124,64 @@
     return { coords, cumKm, bearings, totalKm, turns };
   }
 
+  // Precomputed speed profile: maps normalized time (0..1) -> normalized distance (0..1)
+  // Handles Slow Start Pickup + Turn Slowdown + Smooth Destination Braking!
+  function buildSpeedCurve(table) {
+    const N = 240;
+    const weights = new Float64Array(N + 1);
+    const pickupFrac = state.slowStart ? Math.min(0.28, state.pickupSec / Math.max(1, state.durationSec)) : 0;
+
+    for (let i = 0; i <= N; i++) {
+      const u = i / N;
+      let spd = 1.0;
+
+      // 1. Slow Start Pickup
+      if (pickupFrac > 0.01 && u < pickupFrac) {
+        const p = u / pickupFrac;
+        spd *= 0.25 + 0.75 * (0.5 - 0.5 * Math.cos(p * Math.PI));
+      }
+
+      // 2. Smooth Destination Braking (last 10% of trip)
+      if (state.turnSlow && u > 0.90) {
+        const p = (1 - u) / 0.10;
+        spd *= 0.22 + 0.78 * Math.sin(p * (Math.PI / 2));
+      }
+
+      // 3. Turn Slowdown around bends
+      if (state.turnSlow && table && table.turns.length) {
+        const approxKm = u * table.totalKm;
+        for (const t of table.turns) {
+          const d = Math.abs(approxKm - t.km);
+          if (d < 0.65) {
+            const bell = 0.5 - 0.5 * Math.cos((1 - d / 0.65) * Math.PI);
+            spd *= Math.max(0.48, 1 - bell * (0.28 + 0.24 * t.sev));
+            break;
+          }
+        }
+      }
+      weights[i] = Math.max(0.18, spd);
+    }
+
+    const cum = new Float64Array(N + 1);
+    cum[0] = 0;
+    for (let i = 1; i <= N; i++) cum[i] = cum[i - 1] + (weights[i - 1] + weights[i]) * 0.5;
+    const sum = cum[N] || 1;
+    for (let i = 0; i <= N; i++) cum[i] /= sum;
+    return cum;
+  }
+
+  function mapTimeToDistFrac(u) {
+    if (!state.routeTable || !state.routeTable.speedCum) return Math.min(1, Math.max(0, u));
+    const arr = state.routeTable.speedCum;
+    const n = arr.length - 1;
+    const clamped = Math.min(1, Math.max(0, u));
+    const f = clamped * n;
+    const lo = Math.floor(f);
+    const hi = Math.min(n, lo + 1);
+    const t = f - lo;
+    return arr[lo] + (arr[hi] - arr[lo]) * t;
+  }
+
   function sampleAt(table, km) {
     const { coords, cumKm, bearings, totalKm } = table;
     if (km <= 0) return { lng: coords[0][0], lat: coords[0][1], bearing: bearings[0], idx: 0 };
@@ -132,7 +203,6 @@
     };
   }
 
-  // Smooth look-ahead bearing eliminates sudden camera jerks at bends!
   function getLookAheadBearing(table, km) {
     const lookKm = Math.min(0.45, Math.max(0.15, table.totalKm * 0.025));
     const pNow = sampleAt(table, km);
@@ -229,7 +299,7 @@
     });
 
     map.on('click', (e) => {
-      if (playing || exporting) return;
+      if (playing || exporting || isDraggingClip) return;
       if (state.pickTarget === 'start') {
         state.start.lat = e.lngLat.lat; state.start.lng = e.lngLat.lng;
         startMarker.setLngLat([e.lngLat.lng, e.lngLat.lat]);
@@ -263,7 +333,6 @@
       type: 'geojson',
       data: { type: 'Feature', geometry: { type: 'LineString', coordinates: [state.routeTable.coords[0], state.routeTable.coords[0]] }, properties: {} }
     });
-    // Realistic Highway Road: Shoulder + Dark Asphalt + Center White Dashed Lane Strip!
     map.addLayer({
       id: 'route-shoulder', type: 'line', source: 'route-full',
       layout: { 'line-join': 'round', 'line-cap': 'round' },
@@ -309,6 +378,10 @@
             <option value="pill" ${st.color === 'pill' ? 'selected' : ''}>Pill</option>
           </select>
         </div>
+        <label class="check-row" style="font-size:10.5px;">
+          <input type="checkbox" class="st-confetti" ${st.confetti ? 'checked' : ''} />
+          <span>🎉 इस स्टॉप पर Confetti फूटे</span>
+        </label>
       `;
       div.querySelector('.btn-x').addEventListener('click', () => {
         state.stops.splice(idx, 1);
@@ -319,6 +392,7 @@
         st.km = Math.max(0.1, Math.min(maxKm, parseFloat(e.target.value) || 0.5));
       });
       div.querySelector('.st-color').addEventListener('change', (e) => { st.color = e.target.value; });
+      div.querySelector('.st-confetti').addEventListener('change', (e) => { st.confetti = e.target.checked; });
       list.appendChild(div);
     });
   }
@@ -333,7 +407,7 @@
       }
       return `1.0x पर पूरा ${clip.mediaDurSec.toFixed(1)}s चलेगा`;
     }
-    return `स्लॉट: ${slotSec.toFixed(1)}s (${clip.startKm.toFixed(1)}–${clip.endKm.toFixed(1)} km)`;
+    return `स्लॉट: ~${slotSec.toFixed(1)}s (${clip.startKm.toFixed(1)}–${clip.endKm.toFixed(1)} km)`;
   }
 
   function renderClipsList() {
@@ -360,13 +434,10 @@
         <div class="clip-suggestion">${getClipTimingSuggestion(clip)}</div>
         <div class="grid-2">
           <select class="c-pos" title="Screen Position">
+            <option value="custom" ${clip.position === 'custom' ? 'selected' : ''}>Custom (Drag करें)</option>
             <option value="center" ${clip.position === 'center' ? 'selected' : ''}>Card: Center</option>
             <option value="top" ${clip.position === 'top' ? 'selected' : ''}>Card: Top</option>
             <option value="bottom" ${clip.position === 'bottom' ? 'selected' : ''}>Card: Bottom</option>
-            <option value="top_left" ${clip.position === 'top_left' ? 'selected' : ''}>Card: Top-Left</option>
-            <option value="top_right" ${clip.position === 'top_right' ? 'selected' : ''}>Card: Top-Right</option>
-            <option value="bot_left" ${clip.position === 'bot_left' ? 'selected' : ''}>Card: Bottom-Left</option>
-            <option value="bot_right" ${clip.position === 'bot_right' ? 'selected' : ''}>Card: Bottom-Right</option>
             <option value="pip_full" ${clip.position === 'pip_full' ? 'selected' : ''}>PiP Swap (Clip Full)</option>
           </select>
           <select class="c-pip" title="PiP Map Corner">
@@ -378,7 +449,7 @@
         </div>
         <label class="slider-row" style="font-size:10.5px;">
           <span>Size: <strong>${clip.sizePct}%</strong></span>
-          <input type="range" class="c-size" min="35" max="95" step="5" value="${clip.sizePct}" />
+          <input type="range" class="c-size" min="30" max="95" step="5" value="${clip.sizePct}" />
         </label>
         <div class="row-between">
           <label class="btn-chip" style="cursor:pointer;">
@@ -401,11 +472,18 @@
         clip.endKm = Math.min(maxKm, Math.max(clip.startKm + 0.2, parseFloat(e.target.value) || 0.5));
         renderClipsList();
       });
-      div.querySelector('.c-pos').addEventListener('change', (e) => { clip.position = e.target.value; });
+      div.querySelector('.c-pos').addEventListener('change', (e) => {
+        clip.position = e.target.value;
+        if (clip.position === 'center') { clip.xPct = 50; clip.yPct = 50; }
+        else if (clip.position === 'top') { clip.xPct = 50; clip.yPct = 26; }
+        else if (clip.position === 'bottom') { clip.xPct = 50; clip.yPct = 74; }
+        if (state.routeTable && !playing) renderAtSec(elapsedSec, true);
+      });
       div.querySelector('.c-pip').addEventListener('change', (e) => { clip.pipCorner = e.target.value; });
       div.querySelector('.c-size').addEventListener('input', (e) => {
         clip.sizePct = Number(e.target.value);
         div.querySelector('.slider-row strong').textContent = `${clip.sizePct}%`;
+        if (state.routeTable && !playing) renderAtSec(elapsedSec, true);
       });
       div.querySelector('.c-file').addEventListener('change', (e) => {
         const file = e.target.files?.[0];
@@ -418,7 +496,7 @@
           clip.type = 'video';
           const v = document.createElement('video');
           v.src = clip.url;
-          v.muted = true; // preview stays smooth & autoplay-safe; unmutes if needed
+          v.muted = true;
           v.playsInline = true;
           v.preload = 'auto';
           v.addEventListener('loadedmetadata', () => {
@@ -435,7 +513,7 @@
           clip.videoEl = null;
         }
         renderClipsList();
-        toast('✓ क्लिप जुड़ गई — Play करके प्रिव्यू देख सकते हैं!');
+        toast('✓ क्लिप जुड़ गई — प्रिव्यू में ड्रैग करके पोज़ीशन सेट करें!');
       });
       list.appendChild(div);
     });
@@ -457,6 +535,58 @@
     return target;
   }
 
+  // Top Distance Progress Bar: Start Pin ---- [mini car] ----> End Pin + Covered / Total km
+  function drawTopDistanceBar(c, w, curKm, totalKm, driveFrac) {
+    if (!state.showTopBar) return;
+    const padX = 14;
+    const barW = Math.min(w - padX * 2, 360);
+    const x = (w - barW) / 2;
+    const y = 10;
+    const h = 38;
+
+    c.save();
+    c.fillStyle = 'rgba(8, 13, 22, 0.80)';
+    c.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+    c.lineWidth = 1;
+    c.beginPath(); c.roundRect(x, y, barW, h, 10); c.fill(); c.stroke();
+
+    const lineX1 = x + 22;
+    const lineX2 = x + barW - 22;
+    const lineY = y + 25;
+
+    // Distance text centered above track
+    c.font = '800 11.5px Inter, sans-serif';
+    c.fillStyle = '#4ade80';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText(`${curKm.toFixed(1)} / ${totalKm.toFixed(1)} km`, w / 2, y + 11.5);
+
+    // Track background
+    c.strokeStyle = 'rgba(255,255,255,0.22)';
+    c.lineWidth = 3;
+    c.lineCap = 'round';
+    c.beginPath(); c.moveTo(lineX1, lineY); c.lineTo(lineX2, lineY); c.stroke();
+
+    // Active green progress line
+    const carX = lineX1 + (lineX2 - lineX1) * Math.min(1, Math.max(0, driveFrac));
+    c.strokeStyle = '#22c55e';
+    c.lineWidth = 3;
+    c.beginPath(); c.moveTo(lineX1, lineY); c.lineTo(carX, lineY); c.stroke();
+
+    // Start & End pins
+    c.fillStyle = '#22c55e';
+    c.beginPath(); c.arc(lineX1, lineY, 4.5, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#ef4444';
+    c.beginPath(); c.arc(lineX2, lineY, 4.5, 0, Math.PI * 2); c.fill();
+
+    // Mini car icon moving along top line
+    c.fillStyle = '#ffffff';
+    c.strokeStyle = '#0f172a';
+    c.lineWidth = 1;
+    c.beginPath(); c.roundRect(carX - 7, lineY - 4.5, 14, 9, 3); c.fill(); c.stroke();
+    c.restore();
+  }
+
   function drawCompass(c, w, h) {
     if (state.cameraMode !== 'north' || !state.showCompass) return;
     const pad = 16;
@@ -467,10 +597,39 @@
     c.shadowColor = 'rgba(0,0,0,0.85)';
     c.shadowBlur = 6;
     c.fillStyle = 'rgba(248, 250, 252, 0.46)';
-    c.fillText('N', w / 2, pad + 6);
+    c.fillText('N', w / 2, state.showTopBar ? 62 : pad + 6);
     c.fillText('S', w / 2, h - pad - 12);
     c.fillText('W', pad + 6, h / 2);
     c.fillText('E', w - pad - 6, h / 2);
+    c.restore();
+  }
+
+  function drawConfettiBurst(c, cx, cy, ageSec) {
+    const dur = 1.25;
+    if (ageSec < 0 || ageSec > dur) return;
+    const t = ageSec / dur;
+    const alpha = 1 - t * t;
+    const count = 34;
+
+    c.save();
+    c.globalAlpha = Math.max(0, alpha);
+    for (let i = 0; i < count; i++) {
+      // Deterministic pseudo-random angle & speed so preview and export match identically
+      const seed = (i + 1) * 137.508;
+      const angle = (seed % 360) * (Math.PI / 180);
+      const speed = 55 + ((i * 29) % 85);
+      const px = cx + Math.cos(angle) * speed * t;
+      const py = cy + Math.sin(angle) * speed * t - 42 * t + 95 * t * t;
+      const rot = seed + ageSec * (i % 2 === 0 ? 7 : -7);
+      const col = CONFETTI_COLORS[i % CONFETTI_COLORS.length];
+
+      c.save();
+      c.translate(px, py);
+      c.rotate(rot);
+      c.fillStyle = col;
+      c.fillRect(-4, -2.2, 8, 4.4);
+      c.restore();
+    }
     c.restore();
   }
 
@@ -479,10 +638,9 @@
     if (color === 'blue') return { bg: '#1d4ed8', border: '#f8fafc', text: '#ffffff', pole: true };
     if (color === 'red') return { bg: '#b91c1c', border: '#f8fafc', text: '#ffffff', pole: true };
     if (color === 'pill') return { bg: 'rgba(9,13,22,0.9)', border: '#22c55e', text: '#ffffff', pole: false };
-    return { bg: '#166534', border: '#f8fafc', text: '#ffffff', pole: true }; // green default
+    return { bg: '#166534', border: '#f8fafc', text: '#ffffff', pole: true };
   }
 
-  // ROAD-FIXED SIGNBOARD (drawn AFTER car so car passes UNDER the signboard!)
   function drawStopBoardFixed(c, w, h, x, y, name, color, distKm, isPassed) {
     if (!name || x < -30 || x > w + 30 || y < -10 || y > h + 40) return;
     const maxVisKm = Math.max(3.0, (state.routeTable?.totalKm || 20) * 0.25);
@@ -524,25 +682,19 @@
     c.restore();
   }
 
-  function getClipRect(w, h, pos, sizePct, iw, ih) {
-    const pad = 16;
-    const cw = Math.round(w * (sizePct / 100));
+  function getClipRect(w, h, clip, iw, ih) {
+    const cw = Math.round(w * (clip.sizePct / 100));
     const aspect = ih / Math.max(1, iw);
     const ch = Math.min(Math.round(h * 0.62), Math.round(cw * Math.max(0.5, Math.min(1.2, aspect))));
-    let cx = (w - cw) / 2;
-    let cy = (h - ch) / 2;
-    if (pos === 'top') cy = pad + 32;
-    else if (pos === 'bottom') cy = h - ch - pad - 24;
-    else if (pos === 'top_left') { cx = pad; cy = pad + 32; }
-    else if (pos === 'top_right') { cx = w - cw - pad; cy = pad + 32; }
-    else if (pos === 'bot_left') { cx = pad; cy = h - ch - pad - 24; }
-    else if (pos === 'bot_right') { cx = w - cw - pad; cy = h - ch - pad - 24; }
+    let cx = Math.round((w * (clip.xPct / 100)) - cw / 2);
+    let cy = Math.round((h * (clip.yPct / 100)) - ch / 2);
+    cx = Math.max(6, Math.min(w - cw - 6, cx));
+    cy = Math.max(6, Math.min(h - ch - 6, cy));
     return { cx, cy, cw, ch };
   }
 
   function drawCarSprite(c, x, y, ang, scale = 1) {
     const tiltRatio = Math.max(0, Math.min(1, state.tilt / 70));
-    // Perspective squash with 3D map tilt so car looks grounded on the tilted road!
     const squashY = 1 - tiltRatio * 0.24;
     const s = scale * state.carSize;
 
@@ -551,25 +703,20 @@
     c.rotate(ang);
     c.scale(s, s * squashY);
 
-    // Contact shadow slightly shifted with tilt
     c.fillStyle = 'rgba(0,0,0,0.48)';
     c.beginPath(); c.roundRect(-12, -21 + tiltRatio * 4, 24, 46, 7); c.fill();
 
-    // Body
     c.fillStyle = '#ffffff';
     c.strokeStyle = '#334155';
     c.lineWidth = 1.4;
     c.beginPath(); c.roundRect(-10.5, -22, 21, 44, 6); c.fill(); c.stroke();
 
-    // Windshield & windows
     c.fillStyle = '#0f172a';
     c.beginPath(); c.roundRect(-7.5, -10, 15, 22, 3); c.fill();
 
-    // Roof
     c.fillStyle = '#f1f5f9';
     c.beginPath(); c.roundRect(-6.5, -3, 13, 11, 2); c.fill();
 
-    // Headlights
     c.fillStyle = '#fef08a';
     c.fillRect(-8, -21.5, 4.5, 2.2);
     c.fillRect(3.5, -21.5, 4.5, 2.2);
@@ -593,8 +740,9 @@
     c.restore();
   }
 
-  function drawOverlayOn(c, w, h, mapCanvas, carX, carY, ang, curKm, totalKm, activeClip, clipLocalSec, clipSlotSec, includeAttribution) {
+  function drawOverlayOn(c, w, h, mapCanvas, carX, carY, ang, curKm, totalKm, driveFrac, curSec, activeClip, clipLocalSec, clipSlotSec, includeAttribution) {
     c.clearRect(0, 0, w, h);
+    lastClipRect = null;
 
     const hasMedia = Boolean(activeClip && (activeClip.videoEl || activeClip.imgEl));
     const fadeSec = 0.22;
@@ -614,12 +762,13 @@
       }
     }
 
-    const isPipSwap = Boolean(hasMedia && !videoFinished && alpha > 0.05 && activeClip.position === 'pip_full');
+    const isPipSwap = Boolean(hasMedia && !videoFinished && alpha > 0.02 && activeClip.position === 'pip_full');
 
     if (!isPipSwap) {
-      // DRAW ORDER FIX: 1) Car FIRST, 2) Start/End & Stop Signboards ON TOP so car drives UNDER the boards!
+      // 1) Car FIRST so it drives cleanly UNDER stop boards
       drawCarSprite(c, carX, carY, ang, 1.0);
 
+      // 2) Start / End & Road-fixed Stop Boards
       const sPt = map.project([state.start.lng, state.start.lat]);
       const ePt = map.project([state.end.lng, state.end.lat]);
       drawTagFixed(c, w, h, sPt.x, sPt.y - 18, state.start.name, '#22c55e');
@@ -629,7 +778,16 @@
         if (!st.name) return;
         const sp = sampleAt(state.routeTable, st.km);
         const pt = map.project([sp.lng, sp.lat]);
-        drawStopBoardFixed(c, w, h, pt.x, pt.y, st.name, st.color, Math.abs(st.km - curKm), curKm >= st.km);
+        const passed = curKm >= st.km;
+        drawStopBoardFixed(c, w, h, pt.x, pt.y, st.name, st.color, Math.abs(st.km - curKm), passed);
+
+        if (st.confetti && passed) {
+          if (stopPassTimes[st.id] === undefined) stopPassTimes[st.id] = curSec;
+          const age = curSec - stopPassTimes[st.id];
+          if (age >= 0 && age <= 1.25) {
+            drawConfettiBurst(c, pt.x, pt.y - 26, age);
+          }
+        }
       });
     }
 
@@ -639,12 +797,13 @@
       const ih = el.videoHeight || el.naturalHeight || el.height;
       if (iw && ih) {
         if (isPipSwap) {
+          // FULL-BLEED PiP background (+2px bleed eliminates any bottom green/yellow strip leak!)
           c.save();
-          c.globalAlpha = alpha;
           c.fillStyle = '#070b14';
-          c.fillRect(0, 0, w, h);
+          c.fillRect(-2, -2, w + 4, h + 4);
+          c.globalAlpha = 1;
           const zoomPush = activeClip.type === 'image' ? (1.0 + Math.min(1, clipLocalSec / Math.max(1, clipSlotSec)) * 0.07) : 1.0;
-          const sc = Math.max(w / iw, h / ih) * zoomPush;
+          const sc = Math.max((w + 4) / iw, (h + 4) / ih) * zoomPush;
           const dw = iw * sc, dh = ih * sc;
           c.drawImage(el, (w - dw) / 2, (h - dh) / 2, dw, dh);
 
@@ -652,10 +811,10 @@
           const pw = Math.round(w * 0.30);
           const ph = Math.round(h * 0.24);
           const pad = 14;
-          let px = w - pw - pad, py = h - ph - pad - 20;
-          if (activeClip.pipCorner === 'bl') { px = pad; py = h - ph - pad - 20; }
-          else if (activeClip.pipCorner === 'tr') { px = w - pw - pad; py = pad + 38; }
-          else if (activeClip.pipCorner === 'tl') { px = pad; py = pad + 38; }
+          let px = w - pw - pad, py = h - ph - pad - 24;
+          if (activeClip.pipCorner === 'bl') { px = pad; py = h - ph - pad - 24; }
+          else if (activeClip.pipCorner === 'tr') { px = w - pw - pad; py = state.showTopBar ? 58 : pad + 14; }
+          else if (activeClip.pipCorner === 'tl') { px = pad; py = state.showTopBar ? 58 : pad + 14; }
 
           c.shadowColor = 'rgba(0,0,0,0.75)'; c.shadowBlur = 16;
           c.beginPath(); c.roundRect(px, py, pw, ph, 10); c.fillStyle = '#090d16'; c.fill();
@@ -671,7 +830,8 @@
           c.beginPath(); c.roundRect(px, py, pw, ph, 10); c.stroke();
           c.restore();
         } else {
-          const { cx, cy, cw, ch } = getClipRect(w, h, activeClip.position, activeClip.sizePct, iw, ih);
+          const { cx, cy, cw, ch } = getClipRect(w, h, activeClip, iw, ih);
+          lastClipRect = { clip: activeClip, cx, cy, cw, ch };
           const pop = 0.94 + alpha * 0.06;
           c.save();
           c.globalAlpha = alpha;
@@ -699,21 +859,17 @@
       }
     }
 
-    drawCompass(c, w, h);
+    // Enable drag cursor hint when a draggable card is visible in preview
+    if (!exporting && lastClipRect) {
+      canvas.classList.add('draggable');
+      $('drag-pill').classList.remove('hidden');
+    } else {
+      canvas.classList.remove('draggable');
+      $('drag-pill').classList.add('hidden');
+    }
 
-    // Distance Pill
-    c.save();
-    const distTxt = `${curKm.toFixed(1)} / ${totalKm.toFixed(1)} km`;
-    c.font = '800 12px Inter, sans-serif';
-    const dw = c.measureText(distTxt).width + 20;
-    c.fillStyle = 'rgba(8,13,22,0.78)';
-    c.strokeStyle = 'rgba(255,255,255,0.18)';
-    c.lineWidth = 1;
-    c.beginPath(); c.roundRect(w - dw - 12, 12, dw, 28, 8); c.fill(); c.stroke();
-    c.fillStyle = '#4ade80';
-    c.textAlign = 'center'; c.textBaseline = 'middle';
-    c.fillText(distTxt, w - dw / 2 - 12, 26);
-    c.restore();
+    drawCompass(c, w, h);
+    drawTopDistanceBar(c, w, curKm, totalKm, driveFrac);
 
     if (includeAttribution) {
       c.save();
@@ -750,8 +906,14 @@
     const endHoldFrac = isEndHold && state.endHoldSec > 0
       ? Math.min(1, (sec - state.durationSec) / state.endHoldSec)
       : 0;
-    const driveFrac = Math.min(1, Math.max(0, sec / state.durationSec));
+    const timeFrac = Math.min(1, Math.max(0, sec / state.durationSec));
+    const driveFrac = mapTimeToDistFrac(timeFrac);
     const km = driveFrac * tbl.totalKm;
+
+    // Reset stop confetti clock if scrubbed backward
+    state.stops.forEach((st) => {
+      if (km < st.km && stopPassTimes[st.id] !== undefined) delete stopPassTimes[st.id];
+    });
 
     const s = sampleAt(tbl, km);
     const ahead = sampleAt(tbl, Math.min(tbl.totalKm, km + 0.05));
@@ -762,7 +924,6 @@
     const targetZoom = getDynamicZoom(km, activeClip, isEndHold, endHoldFrac);
     smoothZoom = instant ? targetZoom : smoothZoom + (targetZoom - smoothZoom) * 0.08;
 
-    // Gentle damped look-ahead bearing eliminates map shaking completely!
     const targetBearing = state.cameraMode === 'north' ? 0 : getLookAheadBearing(tbl, km);
     smoothBearing = instant ? targetBearing : lerpAngle(smoothBearing, targetBearing, 0.045);
 
@@ -816,6 +977,8 @@
       smoothAngle,
       km,
       tbl.totalKm,
+      driveFrac,
+      sec,
       activeClip,
       clipLocalSec,
       clipSlotSec,
@@ -844,6 +1007,32 @@
     rafId = requestAnimationFrame(loop);
   }
 
+  // Interactive Dragging directly on Preview Canvas to reposition active clip/image!
+  canvas.addEventListener('mousedown', (e) => {
+    if (exporting || !lastClipRect) return;
+    const rect = canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+    const { clip, cx, cy, cw, ch } = lastClipRect;
+    if (mx >= cx && mx <= cx + cw && my >= cy && my <= cy + ch) {
+      isDraggingClip = true;
+      dragOffsetX = mx - (cx + cw / 2);
+      dragOffsetY = my - (cy + ch / 2);
+      clip.position = 'custom';
+      e.preventDefault();
+    }
+  });
+  window.addEventListener('mousemove', (e) => {
+    if (!isDraggingClip || !lastClipRect) return;
+    const rect = canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left - dragOffsetX;
+    const my = e.clientY - rect.top - dragOffsetY;
+    lastClipRect.clip.xPct = Math.max(10, Math.min(90, (mx / rect.width) * 100));
+    lastClipRect.clip.yPct = Math.max(12, Math.min(88, (my / rect.height) * 100));
+    renderAtSec(elapsedSec, true);
+  });
+  window.addEventListener('mouseup', () => { isDraggingClip = false; });
+
   async function buildAndPlay() {
     $('btn-build').disabled = true;
     $('btn-build').textContent = '⏳ Route बन रहा है...';
@@ -860,7 +1049,10 @@
       const res = await fetch(url);
       const data = await res.json();
       if (!data.routes?.length) throw new Error('No route');
-      state.routeTable = buildTable(data.routes[0].geometry.coordinates);
+      const tbl = buildTable(data.routes[0].geometry.coordinates);
+      tbl.speedCum = buildSpeedCurve(tbl);
+      state.routeTable = tbl;
+      stopPassTimes = {};
       $('dist-text').textContent = `दूरी: ${state.routeTable.totalKm.toFixed(1)} km`;
       addRouteLayers();
       renderClipsList();
@@ -876,7 +1068,7 @@
       $('btn-play').textContent = '❚❚ Pause';
       cancelAnimationFrame(rafId);
       rafId = requestAnimationFrame(loop);
-      toast('✓ Smooth Highway Route तैयार है!');
+      toast('✓ Route तैयार है — Confetti, Speed Curve & Top Bar चालू!');
     } catch {
       toast('रास्ता नहीं मिला — Start/End लोकेशन चेक करें।');
     } finally {
@@ -909,7 +1101,6 @@
     });
   }
 
-  // ALWAYS exports direct .MP4 via WebCodecs + mp4-muxer (NO black screens, NO .webm conversion needed!)
   async function exportPartialMp4() {
     if (!state.routeTable || exporting) return;
     if (typeof VideoEncoder === 'undefined' || typeof Mp4Muxer === 'undefined') {
@@ -932,6 +1123,7 @@
     exporting = true;
     abortExport = false;
     playing = false;
+    stopPassTimes = {};
     cancelAnimationFrame(rafId);
     $('btn-export').disabled = true;
     $('btn-stop-export').classList.remove('hidden');
@@ -955,7 +1147,7 @@
     comp.height = outH;
     const compCtx = comp.getContext('2d', { alpha: false });
     const mapCanvas = map.getCanvas();
-    const fileBase = `mapstudio-step5-${state.orientation}-${startSec}s-to-${startSec + lenSec}s.mp4`;
+    const fileBase = `mapstudio-step6-${state.orientation}-${startSec}s-to-${startSec + lenSec}s.mp4`;
 
     try {
       const muxer = new Mp4Muxer.Muxer({
@@ -983,8 +1175,8 @@
       const frameUs = Math.round(1_000_000 / fps);
       for (let i = 0; i <= totalFrames && !failed && !abortExport; i++) {
         const curSec = startSec + i / fps;
-        const driveFrac = Math.min(1, curSec / state.durationSec);
-        const preKm = driveFrac * state.routeTable.totalKm;
+        const timeFrac = Math.min(1, curSec / state.durationSec);
+        const preKm = mapTimeToDistFrac(timeFrac) * state.routeTable.totalKm;
         const preInfo = curSec <= state.durationSec ? findActiveClip(preKm) : { clip: null, clipLocalSec: 0 };
         if (preInfo?.clip?.videoEl && preInfo.clipLocalSec <= (preInfo.clip.mediaDurSec || 999)) {
           await seekVideoExact(preInfo.clip.videoEl, preInfo.clipLocalSec);
@@ -1049,6 +1241,12 @@
     URL.revokeObjectURL(url);
   }
 
+  function refreshSpeedProfile() {
+    if (state.routeTable) {
+      state.routeTable.speedCum = buildSpeedCurve(state.routeTable);
+    }
+  }
+
   // Wire UI
   $('btn-pick-start').addEventListener('click', () => {
     state.pickTarget = 'start';
@@ -1101,6 +1299,10 @@
     if (state.routeTable && !playing) renderAtSec(elapsedSec, true);
   });
 
+  $('opt-top-bar').addEventListener('change', (e) => {
+    state.showTopBar = e.target.checked;
+    if (state.routeTable && !playing) renderAtSec(elapsedSec, true);
+  });
   $('opt-dyn-zoom').addEventListener('change', (e) => { state.dynamicZoom = e.target.checked; });
   $('opt-zoom').addEventListener('input', (e) => {
     state.zoom = Number(e.target.value);
@@ -1120,8 +1322,23 @@
   $('opt-duration').addEventListener('input', (e) => {
     state.durationSec = Number(e.target.value);
     $('val-duration').textContent = `${state.durationSec}s`;
+    refreshSpeedProfile();
     updateExportButtonLabel();
     renderClipsList();
+  });
+  $('opt-slow-start').addEventListener('change', (e) => {
+    state.slowStart = e.target.checked;
+    $('pickup-row').classList.toggle('disabled-row', !state.slowStart);
+    refreshSpeedProfile();
+  });
+  $('opt-pickup').addEventListener('input', (e) => {
+    state.pickupSec = Number(e.target.value);
+    $('val-pickup').textContent = `${state.pickupSec.toFixed(1)}s`;
+    refreshSpeedProfile();
+  });
+  $('opt-turn-slow').addEventListener('change', (e) => {
+    state.turnSlow = e.target.checked;
+    refreshSpeedProfile();
   });
   $('opt-endhold').addEventListener('input', (e) => {
     state.endHoldSec = Number(e.target.value);
@@ -1132,7 +1349,7 @@
   $('btn-add-stop').addEventListener('click', () => {
     const total = state.routeTable ? state.routeTable.totalKm : 27;
     const km = Number(Math.min(total - 0.5, Math.max(1, (state.stops.length + 1) * (total / 4))).toFixed(1));
-    state.stops.push({ id: `s_${Date.now()}`, name: `स्टॉप ${state.stops.length + 1}`, km, color: 'yellow' });
+    state.stops.push({ id: `s_${Date.now()}`, name: `स्टॉप ${state.stops.length + 1}`, km, color: 'yellow', confetti: true });
     renderStopsList();
   });
 
@@ -1146,6 +1363,8 @@
       endKm: eKm,
       label: 'Road Clip',
       position: 'center',
+      xPct: 50,
+      yPct: 50,
       sizePct: 80,
       pipCorner: 'br',
       type: null,
@@ -1165,7 +1384,7 @@
   $('btn-build').addEventListener('click', buildAndPlay);
   $('btn-play').addEventListener('click', () => {
     if (!state.routeTable) return;
-    if (elapsedSec >= getTotalTimelineSec()) elapsedSec = 0;
+    if (elapsedSec >= getTotalTimelineSec()) { elapsedSec = 0; stopPassTimes = {}; }
     playing = !playing;
     lastTs = null;
     $('btn-play').textContent = playing ? '❚❚ Pause' : '▶ Play';
@@ -1173,7 +1392,7 @@
   });
   $('btn-replay').addEventListener('click', () => {
     if (!state.routeTable) return;
-    elapsedSec = 0; lastTs = null; playing = true;
+    elapsedSec = 0; stopPassTimes = {}; lastTs = null; playing = true;
     $('btn-play').textContent = '❚❚ Pause';
     cancelAnimationFrame(rafId);
     rafId = requestAnimationFrame(loop);

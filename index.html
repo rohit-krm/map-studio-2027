@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MapStudio Step 5 — Smooth Curved Turns, Car Under Boards & Direct MP4</title>
+  <title>MapStudio Step 6 — Confetti, Speed Curve, Top Distance Bar & Drag Clips</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&family=Noto+Sans+Devanagari:wght@600;700;800&display=swap" rel="stylesheet" />
@@ -14,7 +14,7 @@
   <div class="app-shell">
     <aside class="panel">
       <div class="brand">
-        <span class="badge">STEP 5 • DIRECT MP4 • SMOOTH TURNS • CAR UNDER BOARDS</span>
+        <span class="badge">STEP 6 • CONFETTI • SPEED CURVE • DRAG CLIPS</span>
         <h1>MapStudio Content Engine</h1>
       </div>
 
@@ -46,7 +46,7 @@
         </div>
         <label class="label" style="margin-top:4px;">Camera Mode (दिशा)</label>
         <div class="seg">
-          <button id="cam-follow" class="seg-btn active">🚁 Drone Follow (Smooth)</button>
+          <button id="cam-follow" class="seg-btn active">🚁 Drone Follow</button>
           <button id="cam-north" class="seg-btn">🧭 North-Up (Fixed)</button>
         </div>
         <label id="compass-row" class="check-row disabled-row" style="margin-top:2px;">
@@ -55,8 +55,12 @@
         </label>
       </div>
 
-      <!-- 3. Zoom, Tilt, Car Size, Speed & End Hold -->
+      <!-- 3. Zoom, Tilt, Car Size & Realistic Speed Curve -->
       <div class="card">
+        <label class="check-row">
+          <input id="opt-top-bar" type="checkbox" checked />
+          <span>📍 टॉप Distance Progress बार (Start → End)</span>
+        </label>
         <label class="check-row">
           <input id="opt-dyn-zoom" type="checkbox" checked />
           <span>Dynamic Zoom-In (मोड़/रेंज पर स्मूद ज़ूम)</span>
@@ -70,12 +74,24 @@
           <input id="opt-tilt" type="range" min="0" max="70" step="5" value="50" />
         </label>
         <label class="slider-row">
-          <span>Car Size (कार का आकार): <strong id="val-car-size">1.0x</strong></span>
-          <input id="opt-car-size" type="range" min="0.6" max="2.0" step="0.1" value="1.0" />
+          <span>Car Size (कार का आकार): <strong id="val-car-size">0.9x</strong></span>
+          <input id="opt-car-size" type="range" min="0.6" max="2.0" step="0.1" value="0.9" />
         </label>
         <label class="slider-row">
           <span>Total Route Duration: <strong id="val-duration">24s</strong></span>
           <input id="opt-duration" type="range" min="10" max="90" step="1" value="24" />
+        </label>
+        <label class="check-row">
+          <input id="opt-slow-start" type="checkbox" checked />
+          <span>Slow Start Pickup (धीरे-धीरे स्पीड पकड़े)</span>
+        </label>
+        <label id="pickup-row" class="slider-row">
+          <span>Start Pickup Time: <strong id="val-pickup">1.5s</strong></span>
+          <input id="opt-pickup" type="range" min="0" max="4" step="0.5" value="1.5" />
+        </label>
+        <label class="check-row">
+          <input id="opt-turn-slow" type="checkbox" checked />
+          <span>मोड़ व मंज़िल पर स्वाभाविक धीमापन (Braking)</span>
         </label>
         <label class="slider-row">
           <span>End Zoom Hold (मंज़िल पर): <strong id="val-endhold">0s</strong></span>
@@ -83,29 +99,29 @@
         </label>
       </div>
 
-      <!-- 4. Stops (Car passes UNDER boards, per-stop custom color!) -->
+      <!-- 4. Stops (Car UNDER boards, per-stop custom color + Confetti toggle!) -->
       <div class="card">
         <div class="row-between">
           <label class="label">Stops (कार बोर्ड के नीचे से गुजरेगी)</label>
           <button id="btn-add-stop" class="btn-chip">+ स्टॉप</button>
         </div>
-        <small class="hint">हर स्टॉप का अपना अलग रंग (`Green`, `Yellow`, `Blue`, `Red`, `Pill`) चुनें।</small>
+        <small class="hint">हर स्टॉप के लिए अलग कलर और <strong>🎉 Confetti</strong> On/Off चुनें।</small>
         <div id="stops-list" class="clips-list"></div>
       </div>
 
-      <!-- 5. In-Video Clips / Photos (1.0x Auto-Cut + Position + PiP) -->
+      <!-- 5. In-Video Clips / Photos (Drag & Resize right on Preview!) -->
       <div class="card">
         <div class="row-between">
           <label class="label">In-Video Clips / Photos</label>
           <button id="btn-add-clip" class="btn-chip">+ क्लिप रेंज</button>
         </div>
-        <small class="hint"><strong>Normal</strong> में मैप फुल रहेगा; <strong>PiP Swap</strong> में क्लिप फुल और मैप कोने में दिखेगा।</small>
+        <small class="hint">प्रिव्यू में Pause/Scrub करके कार्ड को <strong>माउस से ड्रैग</strong> करें और X/Y/Size सेट करें।</small>
         <div id="clips-list" class="clips-list"></div>
       </div>
 
       <!-- 6. Direct MP4 Export Control -->
       <div class="card">
-        <label class="label">Direct MP4 Export (No Black Screen)</label>
+        <label class="label">Direct MP4 Export (WebCodecs H.264)</label>
         <div class="grid-2">
           <label class="mini-label">Start (sec)
             <input id="exp-start" type="number" min="0" max="95" step="1" value="0" />
@@ -118,7 +134,7 @@
           <button id="btn-export" class="btn-export" style="flex:1;" disabled>⬇ Export MP4 (0s → 10s)</button>
           <button id="btn-stop-export" class="btn-stop hidden">⛔ Stop</button>
         </div>
-        <small id="exp-status" class="hint">सीधे <strong>.mp4</strong> फ़ाइल डाउनलोड होगी (WebCodecs H.264)।</small>
+        <small id="exp-status" class="hint">सीधे <strong>.mp4</strong> फ़ाइल डाउनलोड होगी (PiP बॉटम-लीक फिक्स के साथ)।</small>
       </div>
 
       <!-- 7. Playback -->
@@ -139,6 +155,8 @@
       <div id="video-frame" class="video-frame vertical">
         <div id="map"></div>
         <canvas id="car-canvas"></canvas>
+        <!-- Drag hint shown when hovering an active clip card in preview -->
+        <div id="drag-pill" class="drag-pill hidden">✋ ड्रैग करके पोज़ीशन बदलें</div>
         <div id="rec-badge" class="rec-badge hidden">
           <span class="dot"></span> <span id="rec-text">Exporting...</span>
         </div>
