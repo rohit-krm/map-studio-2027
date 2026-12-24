@@ -1,19 +1,27 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
 (function () {
   const $ = (id) => document.getElementById(id);
 
   const state = {
-    start: { lat: 25.74944, lng: 82.68494, name: 'जौनपुर शाही पुल', pinImg: null },
-    end: { lat: 25.96654, lng: 82.65333, name: 'गुजर ताल, जौनपुर', pinImg: null },
+    start: { lat: 25.74944, lng: 82.68494, name: 'जौनपुर शाही पुल', pinImg: null, offX: 0, offY: 0 },
+    end: { lat: 25.96654, lng: 82.65333, name: 'गुजर ताल, जौनपुर', pinImg: null, offX: 0, offY: 0 },
     pinSize: 1.0,
     pickTarget: 'start',
     vehicle: 'car',            // 'car' | 'santa' | 'runner' | 'bus' | 'cycle' | 'custom'
     santaOnCar: false,
     customVehImg: null,
+    customType: null,          // 'image' | 'glb' | null
+    glbRotOffset: 0,           // radians Y rotation for .glb normalization
+    glbAnimOn: true,
+    glbAnimSpeed: 1.0,
     orientation: 'vertical',
     cameraMode: 'follow',      // 'follow' | 'north'
-    showCompass: true,         // active ONLY in North-Up
+    showCompass: true,
     showTopBar: true,
-    borderStyle: 'cyan_gold',  // 'cyan_gold' | 'sunset' | 'neon_green' | 'tricolor' | 'none'
+    showLandmarks: true,
+    borderStyle: 'cyan_gold',
     borderWidth: 5,
     dynamicZoom: true,
     zoom: 14.2,
@@ -24,16 +32,20 @@
     slowStart: true,
     pickupSec: 1.5,
     turnSlow: true,
-    endHoldSec: 3,             // DEFAULT 3s End Zoom Hold
+    endHoldSec: 3,
     showSummary: true,
-    showEndConfetti: true,     // BIG confetti burst at destination!
+    showEndConfetti: true,
     summaryTitle: 'सफर पूरा हुआ!',
     summaryText: 'जौनपुर शाही पुल से गुजर ताल तक की यात्रा',
     summaryXPct: 50,
-    summaryYPct: 80,           // Draggable End Summary Card coordinates
+    summaryYPct: 80,
     exportFps: 30,
     expStartSec: 0,
     expLengthSec: 10,
+    landmarks: [
+      { id: 'lm_1', name: 'शाही किला, जौनपुर', lat: 25.7528, lng: 82.6881 },
+      { id: 'lm_2', name: 'गोमती नदी', lat: 25.7475, lng: 82.6820 }
+    ],
     stops: [],
     clips: [],
     routeTable: null
@@ -58,15 +70,104 @@
   const CONFETTI_COLORS = ['#facc15', '#22c55e', '#00e5ff', '#f97316', '#ec4899', '#a855f7', '#ffffff'];
   let stopPassTimes = {};
 
+  // Hitboxes for interactive preview dragging
   let lastClipRect = null;
   let lastSummaryRect = null;
-  let dragTarget = null; // 'clip' | 'summary' | null
+  let lastStartPinRect = null;
+  let lastEndPinRect = null;
+  let dragTarget = null; // 'clip' | 'summary' | 'startPin' | 'endPin' | null
   let dragOffsetX = 0;
   let dragOffsetY = 0;
 
   const canvas = $('car-canvas');
   const ctx = canvas.getContext('2d');
   const frame = $('video-frame');
+
+  // ---- Offscreen Transparent Three.js Renderer for .GLB / .GLTF 3D Models ----
+  const glbRenderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
+  glbRenderer.setSize(220, 220);
+  glbRenderer.outputColorSpace = THREE.SRGBColorSpace;
+
+  const glbScene = new THREE.Scene();
+  const glbCamera = new THREE.PerspectiveCamera(40, 1, 0.1, 100);
+  glbCamera.position.set(0, 3.2, 2.2);
+  glbCamera.lookAt(0, 0, 0);
+
+  const hemiLight = new THREE.HemisphereLight(0xffffff, 0x334155, 1.4);
+  glbScene.add(hemiLight);
+  const dirLight = new THREE.DirectionalLight(0xffffff, 2.0);
+  dirLight.position.set(3, 6, 4);
+  glbScene.add(dirLight);
+
+  let glbRoot = null;
+  let glbMixer = null;
+  let glbClockPrev = 0;
+
+  function loadGlbFile(file) {
+    const url = URL.createObjectURL(file);
+    const loader = new GLTFLoader();
+    loader.load(
+      url,
+      (gltf) => {
+        if (glbRoot) glbScene.remove(glbRoot);
+        const wrapper = new THREE.Group();
+        const model = gltf.scene;
+
+        // Auto-center & normalize scale to fit cleanly in view
+        const box = new THREE.Box3().setFromObject(model);
+        const size = box.getSize(new THREE.Vector3());
+        const center = box.getCenter(new THREE.Vector3());
+        const maxDim = Math.max(size.x, size.y, size.z, 0.001);
+        const normScale = 2.0 / maxDim;
+        model.scale.setScalar(normScale);
+        model.position.sub(center.multiplyScalar(normScale));
+
+        wrapper.add(model);
+        glbScene.add(wrapper);
+        glbRoot = wrapper;
+
+        glbMixer = null;
+        if (gltf.animations && gltf.animations.length > 0) {
+          glbMixer = new THREE.AnimationMixer(model);
+          gltf.animations.forEach((clip) => glbMixer.clipAction(clip).play());
+        }
+
+        state.customType = 'glb';
+        state.customVehImg = null;
+        $('glb-controls').classList.remove('hidden');
+        $('custom-veh-name').textContent = `✓ 3D GLB लोड हो गया: ${file.name.slice(0, 22)}${glbMixer ? ' (Animated!)' : ''}`;
+        toast('✓ 3D .GLB मॉडल तैयार है!');
+        if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
+        URL.revokeObjectURL(url);
+      },
+      undefined,
+      () => {
+        toast('GLB लोड नहीं हो सका — valid .glb/.gltf फ़ाइल चुनें।');
+        URL.revokeObjectURL(url);
+      }
+    );
+  }
+
+  function renderGlbSnapshot(angRad, sec) {
+    if (!glbRoot) return null;
+    // Rotate model to match route heading + user's 90° calibration offset
+    glbRoot.rotation.set(0, -angRad + state.glbRotOffset, 0);
+
+    // Adjust camera elevation dynamically with map 3D tilt!
+    const tiltRad = THREE.MathUtils.degToRad(Math.max(15, Math.min(75, state.tilt)));
+    const dist = 3.8;
+    glbCamera.position.set(0, Math.cos(tiltRad) * dist, Math.sin(tiltRad) * dist);
+    glbCamera.lookAt(0, 0, 0);
+
+    if (glbMixer && state.glbAnimOn) {
+      const dt = Math.min(0.1, Math.max(0, sec - glbClockPrev));
+      glbMixer.update(dt * state.glbAnimSpeed);
+    }
+    glbClockPrev = sec;
+
+    glbRenderer.render(glbScene, glbCamera);
+    return glbRenderer.domElement;
+  }
 
   function getTotalTimelineSec() {
     return state.durationSec + state.endHoldSec;
@@ -140,7 +241,6 @@
     return { coords, cumKm, bearings, totalKm, turns };
   }
 
-  // ASYMMETRIC BRAKING CURVE: Slow down BEFORE the stop, instant quick pickup RIGHT AFTER the stop!
   function buildSpeedCurve(table) {
     const N = 260;
     const weights = new Float64Array(N + 1);
@@ -164,7 +264,6 @@
         const approxKm = u * table.totalKm;
         for (const t of table.turns) {
           const d = approxKm - t.km;
-          // Brake from -0.75km to 0, recover fast from 0 to +0.25km
           if (d >= -0.75 && d <= 0) {
             const p = 1 - Math.abs(d) / 0.75;
             spd *= Math.max(0.38, 1 - Math.sin(p * Math.PI * 0.5) * (0.28 + 0.32 * t.sev));
@@ -181,15 +280,15 @@
         const approxKm = u * table.totalKm;
         for (const st of state.stops) {
           if (st.action === 'slow' || st.action === 'halt') {
-            const d = approxKm - st.km; // negative = BEFORE stop, positive = AFTER stop
+            const d = approxKm - st.km;
             const preZone = st.action === 'halt' ? 0.95 : 0.80;
-            const postZone = 0.22; // Instant quick pickup right after passing stop!
+            const postZone = 0.22;
             const minSpd = st.action === 'halt' ? 0.10 : 0.38;
             if (d >= -preZone && d <= 0) {
-              const p = 1 - Math.abs(d) / preZone; // 0 far -> 1 at stop
+              const p = 1 - Math.abs(d) / preZone;
               spd *= 1 - (1 - minSpd) * (0.5 - 0.5 * Math.cos(p * Math.PI));
             } else if (d > 0 && d <= postZone) {
-              const p = d / postZone; // 0 at stop -> 1 recovered
+              const p = d / postZone;
               spd *= minSpd + (1 - minSpd) * (0.5 - 0.5 * Math.cos(p * Math.PI));
             }
           }
@@ -305,7 +404,7 @@
             tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
             tileSize: 256,
             maxzoom: 17,
-            attribution: 'Imagery © Esri, Maxar, Earthstar Geographics'
+            attribution: 'Imagery © Esri'
           }
         },
         layers: [
@@ -352,6 +451,7 @@
 
     map.on('load', resizeOverlay);
     window.addEventListener('resize', () => { if (!exporting) { map.resize(); resizeOverlay(); } });
+    renderLandmarksList();
   }
 
   function addRouteLayers() {
@@ -391,6 +491,25 @@
       id: 'route-done-line', type: 'line', source: 'route-done',
       layout: { 'line-join': 'round', 'line-cap': 'round' },
       paint: { 'line-color': '#22c55e', 'line-width': 6, 'line-opacity': 0.72 }
+    });
+  }
+
+  function renderLandmarksList() {
+    const list = $('landmarks-list');
+    list.innerHTML = '';
+    state.landmarks.forEach((lm, idx) => {
+      const div = document.createElement('div');
+      div.className = 'lm-item';
+      div.innerHTML = `
+        <input type="text" value="${lm.name}" placeholder="खास जगह का नाम..." />
+        <button class="btn-x">✕</button>
+      `;
+      div.querySelector('input').addEventListener('input', (e) => { lm.name = e.target.value; });
+      div.querySelector('.btn-x').addEventListener('click', () => {
+        state.landmarks.splice(idx, 1);
+        renderLandmarksList();
+      });
+      list.appendChild(div);
     });
   }
 
@@ -529,13 +648,13 @@
         if (clip.position === 'center') { clip.xPct = 50; clip.yPct = 50; }
         else if (clip.position === 'top') { clip.xPct = 50; clip.yPct = 26; }
         else if (clip.position === 'bottom') { clip.xPct = 50; clip.yPct = 74; }
-        if (state.routeTable && !playing) renderAtSec(elapsedSec, true);
+        if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
       });
       div.querySelector('.c-pip').addEventListener('change', (e) => { clip.pipCorner = e.target.value; });
       div.querySelector('.c-size').addEventListener('input', (e) => {
         clip.sizePct = Number(e.target.value);
         div.querySelector('.slider-row strong').textContent = `${clip.sizePct}%`;
-        if (state.routeTable && !playing) renderAtSec(elapsedSec, true);
+        if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
       });
       div.querySelector('.c-file').addEventListener('change', (e) => {
         const file = e.target.files?.[0];
@@ -603,45 +722,42 @@
     c.restore();
   }
 
-  // Animated Gradient / Pattern Video Frame Border (Also seals bottom edge completely!)
-  function drawAnimatedFrameBorder(c, w, h, sec) {
+  // Smooth Water-Wave Flowing Gradient Border (NO distracting fast dash!)
+  function drawFlowingWaveBorder(c, w, h, sec) {
     if (state.borderStyle === 'none') return;
     const bw = Math.max(2, state.borderWidth);
+    const wave = 0.5 + 0.5 * Math.sin(sec * 1.15);
+    const x1 = w * (0.1 + 0.4 * Math.sin(sec * 0.7));
+    const y1 = h * (0.0 + 0.25 * wave);
+    const x2 = w * (0.9 - 0.4 * Math.cos(sec * 0.6));
+    const y2 = h * (1.0 - 0.25 * wave);
+
     c.save();
-    const grad = c.createLinearGradient(0, 0, w, h);
+    const grad = c.createLinearGradient(x1, y1, x2, y2);
     if (state.borderStyle === 'cyan_gold') {
       grad.addColorStop(0, '#00e5ff');
-      grad.addColorStop(0.5, '#facc15');
+      grad.addColorStop(0.25 + 0.2 * wave, '#facc15');
       grad.addColorStop(1, '#22c55e');
     } else if (state.borderStyle === 'sunset') {
       grad.addColorStop(0, '#f97316');
-      grad.addColorStop(0.5, '#ec4899');
+      grad.addColorStop(0.25 + 0.2 * wave, '#ec4899');
       grad.addColorStop(1, '#a855f7');
     } else if (state.borderStyle === 'neon_green') {
       grad.addColorStop(0, '#22c55e');
-      grad.addColorStop(0.5, '#4ade80');
+      grad.addColorStop(0.25 + 0.2 * wave, '#4ade80');
       grad.addColorStop(1, '#00e5ff');
     } else {
       grad.addColorStop(0, '#ff9933');
-      grad.addColorStop(0.5, '#ffffff');
+      grad.addColorStop(0.35 + 0.15 * wave, '#ffffff');
       grad.addColorStop(1, '#138808');
     }
 
     c.strokeStyle = grad;
     c.lineWidth = bw * 2;
     c.strokeRect(0, 0, w, h);
-
-    // Subtle animated light dash traveling around border
-    c.strokeStyle = 'rgba(255,255,255,0.45)';
-    c.lineWidth = Math.max(1.2, bw * 0.45);
-    c.setLineDash([28, 120]);
-    c.lineDashOffset = -(sec * 160);
-    c.strokeRect(bw * 0.5, bw * 0.5, w - bw, h - bw);
-    c.setLineDash([]);
     c.restore();
   }
 
-  // Premium Crisp Top Road Dashboard (NO boxy rectangle — real side-profile mini car / icon matches vehicle!)
   function drawTopDistanceBar(c, w, curKm, totalKm, driveFrac) {
     if (!state.showTopBar) return;
     const padX = 14;
@@ -687,7 +803,6 @@
     c.textBaseline = 'middle';
     c.fillText(`${curRound} / ${totRound} km`, w / 2, y + 12);
 
-    // Side-profile mini vehicle icon (curved roof + wheels, NOT a box!)
     c.save();
     c.translate(carX, lineY - 2);
     if (state.vehicle === 'runner' || state.vehicle === 'santa') {
@@ -699,24 +814,15 @@
       c.textAlign = 'center'; c.textBaseline = 'middle';
       c.fillText('🚴', 0, -2);
     } else {
-      // Sleek curved SUV/Bus silhouette
       c.fillStyle = state.vehicle === 'bus' ? '#f59e0b' : '#ffffff';
       c.beginPath();
-      c.moveTo(-10, 1);
-      c.lineTo(-9, -4);
-      c.lineTo(-4.5, -8);
-      c.lineTo(4.5, -8);
-      c.lineTo(8.5, -3.5);
-      c.lineTo(10, -2.5);
-      c.lineTo(10, 1);
-      c.closePath();
+      c.moveTo(-10, 1); c.lineTo(-9, -4); c.lineTo(-4.5, -8); c.lineTo(4.5, -8);
+      c.lineTo(8.5, -3.5); c.lineTo(10, -2.5); c.lineTo(10, 1); c.closePath();
       c.fill();
-      // Window glass
       c.fillStyle = '#0ea5e9';
       c.beginPath();
       c.moveTo(-3.8, -6.8); c.lineTo(3.8, -6.8); c.lineTo(6.2, -3.5); c.lineTo(-5.5, -3.5); c.closePath();
       c.fill();
-      // Wheels
       c.fillStyle = '#0f172a';
       c.strokeStyle = '#cbd5e1';
       c.lineWidth = 0.8;
@@ -728,7 +834,6 @@
     c.restore();
   }
 
-  // Premium Glassmorphism End Summary Card (NO time shown, ONLY Distance, fully draggable!)
   function drawEndSummaryCard(c, w, h, endHoldFrac, totalKm) {
     lastSummaryRect = null;
     if (!state.showSummary || endHoldFrac <= 0) return;
@@ -746,7 +851,6 @@
     c.shadowColor = 'rgba(0,0,0,0.72)';
     c.shadowBlur = 24;
 
-    // Glass background
     const bgGrad = c.createLinearGradient(cx, cy, cx + cardW, cy + cardH);
     bgGrad.addColorStop(0, 'rgba(15, 23, 42, 0.90)');
     bgGrad.addColorStop(1, 'rgba(9, 13, 22, 0.94)');
@@ -754,7 +858,6 @@
     c.beginPath(); c.roundRect(cx, cy, cardW, cardH, 16); c.fill();
     c.shadowBlur = 0;
 
-    // Gradient neon border
     const brdGrad = c.createLinearGradient(cx, cy, cx + cardW, cy + cardH);
     brdGrad.addColorStop(0, '#00e5ff');
     brdGrad.addColorStop(0.5, '#22c55e');
@@ -763,40 +866,52 @@
     c.lineWidth = 2;
     c.beginPath(); c.roundRect(cx, cy, cardW, cardH, 16); c.stroke();
 
-    // Subtle top sheen
     c.fillStyle = 'rgba(255,255,255,0.06)';
     c.beginPath(); c.roundRect(cx + 2, cy + 2, cardW - 4, 24, [14, 14, 0, 0]); c.fill();
 
-    // Title
     c.font = '800 15.5px "Noto Sans Devanagari", "Inter", sans-serif';
     c.fillStyle = '#4ade80';
     c.textAlign = 'center';
     c.textBaseline = 'middle';
     c.fillText(state.summaryTitle || 'सफर पूरा हुआ!', cx + cardW / 2, cy + 26, cardW - 24);
 
-    // Custom Description
     c.font = '600 12.5px "Noto Sans Devanagari", "Inter", sans-serif';
     c.fillStyle = '#f8fafc';
     c.fillText(state.summaryText || `${state.start.name} → ${state.end.name}`, cx + cardW / 2, cy + 50, cardW - 24);
 
-    // Distance pill ONLY (NO time shown!)
     c.font = '800 11.5px Inter, sans-serif';
     c.fillStyle = '#00e5ff';
     c.fillText(`कुल दूरी: ${Math.ceil(totalKm)} km`, cx + cardW / 2, cy + 73, cardW - 24);
     c.restore();
   }
 
-  // Premium Circular Photo Map Pin (Teardrop + Photo inside circle!)
-  function drawPhotoPin(c, w, h, x, y, name, color, imgEl) {
-    if (!name || x < -60 || x > w + 60 || y < -60 || y > h + 60) return;
+  // Draggable Photo Map Pin (supports custom offX / offY!)
+  function drawPhotoPin(c, w, h, baseX, baseY, obj, color) {
+    if (!obj.name || baseX < -80 || baseX > w + 80 || baseY < -80 || baseY > h + 80) return;
+    const x = baseX + (obj.offX || 0);
+    const y = baseY + (obj.offY || 0);
     const s = state.pinSize;
     const r = Math.round(18 * s);
     const stemH = Math.round(14 * s);
     const cy = y - stemH - r;
 
+    // Optional thin connector line when pin has been dragged away from exact GPS point
+    if (Math.hypot(obj.offX || 0, obj.offY || 0) > 4) {
+      c.save();
+      c.strokeStyle = 'rgba(255,255,255,0.6)';
+      c.lineWidth = 1.2;
+      c.setLineDash([3, 3]);
+      c.beginPath(); c.moveTo(baseX, baseY); c.lineTo(x, y); c.stroke();
+      c.setLineDash([]);
+      c.fillStyle = color;
+      c.beginPath(); c.arc(baseX, baseY, 3.5, 0, Math.PI * 2); c.fill();
+      c.restore();
+    }
+
+    let rect = { cx: x - r, cy: cy - r, cw: r * 2, ch: r * 2 + stemH };
+
     c.save();
-    if (imgEl) {
-      // Teardrop glow & stem
+    if (obj.pinImg) {
       c.shadowColor = 'rgba(0,0,0,0.6)'; c.shadowBlur = 10;
       c.fillStyle = color;
       c.beginPath();
@@ -805,30 +920,47 @@
       c.lineTo(x + r * 0.48, cy + r * 0.72);
       c.closePath();
       c.fill();
-
       c.beginPath(); c.arc(x, cy, r + 2.5, 0, Math.PI * 2); c.fill();
       c.shadowBlur = 0;
 
-      // Clipped circular photo
       c.save();
       c.beginPath(); c.arc(x, cy, r, 0, Math.PI * 2); c.clip();
-      const iw = imgEl.naturalWidth || 1, ih = imgEl.naturalHeight || 1;
+      const iw = obj.pinImg.naturalWidth || 1, ih = obj.pinImg.naturalHeight || 1;
       const sc = Math.max((r * 2) / iw, (r * 2) / ih);
       const dw = iw * sc, dh = ih * sc;
-      c.drawImage(imgEl, x - dw / 2, cy - dh / 2, dw, dh);
+      c.drawImage(obj.pinImg, x - dw / 2, cy - dh / 2, dw, dh);
       c.restore();
 
       c.strokeStyle = '#ffffff';
       c.lineWidth = 2;
       c.beginPath(); c.arc(x, cy, r, 0, Math.PI * 2); c.stroke();
 
-      // Label pill above photo pin
-      drawTagFixed(c, w, h, x, cy - r - 15, name, color);
+      drawTagFixed(c, w, h, x, cy - r - 15, obj.name, color);
     } else {
-      // Premium teardrop pill without photo
       drawMapPin(c, x, y, color);
-      drawTagFixed(c, w, h, x, y - 28, name, color);
+      drawTagFixed(c, w, h, x, y - 28, obj.name, color);
+      rect = { cx: x - 48, cy: y - 44, cw: 96, ch: 46 };
     }
+    c.restore();
+    return rect;
+  }
+
+  // Subtle Nearby Landmarks in Hindi
+  function drawLandmarks(c, w, h) {
+    if (!state.showLandmarks) return;
+    c.save();
+    c.font = '500 10.5px "Noto Sans Devanagari", "Inter", sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    state.landmarks.forEach((lm) => {
+      if (!lm.name) return;
+      const pt = map.project([lm.lng, lm.lat]);
+      if (pt.x < 10 || pt.x > w - 10 || pt.y < 55 || pt.y > h - 24) return;
+      c.fillStyle = 'rgba(255,255,255,0.68)';
+      c.shadowColor = 'rgba(0,0,0,0.88)';
+      c.shadowBlur = 4;
+      c.fillText(`• ${lm.name}`, pt.x, pt.y);
+    });
     c.restore();
   }
 
@@ -942,99 +1074,86 @@
     c.fillStyle = '#111827';
     c.beginPath(); c.ellipse(-6, 5 + legSwing, 4, 6, 0, 0, Math.PI * 2); c.fill();
     c.beginPath(); c.ellipse(6, 5 - legSwing, 4, 6, 0, 0, Math.PI * 2); c.fill();
-    c.fillStyle = '#dc2626';
-    c.strokeStyle = '#ffffff';
-    c.lineWidth = 2;
+    c.fillStyle = '#dc2626'; c.strokeStyle = '#ffffff'; c.lineWidth = 2;
     c.beginPath(); c.ellipse(0, 0, 14, 10, 0, 0, Math.PI * 2); c.fill(); c.stroke();
-    c.fillStyle = '#92400e';
-    c.strokeStyle = '#facc15';
-    c.lineWidth = 1.2;
+    c.fillStyle = '#92400e'; c.strokeStyle = '#facc15'; c.lineWidth = 1.2;
     c.beginPath(); c.ellipse(0, 9, 9, 6.5, 0, 0, Math.PI * 2); c.fill(); c.stroke();
     c.fillStyle = '#ef4444';
     c.beginPath(); c.moveTo(-7, -3); c.lineTo(7, -3); c.lineTo(2, 12); c.closePath(); c.fill();
-    c.fillStyle = '#ffffff';
-    c.beginPath(); c.arc(2, 13, 3.2, 0, Math.PI * 2); c.fill();
-    c.fillStyle = '#ffffff';
-    c.beginPath(); c.arc(0, -10, 6, 0, Math.PI * 2); c.fill();
-    c.fillStyle = '#f8fafc';
-    c.beginPath(); c.roundRect(-8, -7, 16, 4.5, 2.5); c.fill();
+    c.fillStyle = '#ffffff'; c.beginPath(); c.arc(2, 13, 3.2, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#ffffff'; c.beginPath(); c.arc(0, -10, 6, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#f8fafc'; c.beginPath(); c.roundRect(-8, -7, 16, 4.5, 2.5); c.fill();
   }
 
   function drawRunnerIcon(c, phase) {
     const leg = Math.sin(phase * 2.6) * 6.5;
     const arm = -Math.sin(phase * 2.6) * 5;
-    c.fillStyle = 'rgba(0,0,0,0.4)';
-    c.beginPath(); c.ellipse(0, 4, 11, 13, 0, 0, Math.PI * 2); c.fill();
+    c.fillStyle = 'rgba(0,0,0,0.4)'; c.beginPath(); c.ellipse(0, 4, 11, 13, 0, 0, Math.PI * 2); c.fill();
     c.fillStyle = '#0f172a';
     c.beginPath(); c.ellipse(-4.5, 4 + leg, 3.2, 5.5, 0, 0, Math.PI * 2); c.fill();
     c.beginPath(); c.ellipse(4.5, 4 - leg, 3.2, 5.5, 0, 0, Math.PI * 2); c.fill();
     c.fillStyle = '#f59e0b';
     c.beginPath(); c.roundRect(-11.5, -6 + arm * 0.5, 4, 10, 2); c.fill();
     c.beginPath(); c.roundRect(7.5, -6 - arm * 0.5, 4, 10, 2); c.fill();
-    c.fillStyle = '#2563eb';
-    c.strokeStyle = '#ffffff';
-    c.lineWidth = 1.5;
+    c.fillStyle = '#2563eb'; c.strokeStyle = '#ffffff'; c.lineWidth = 1.5;
     c.beginPath(); c.ellipse(0, -1, 9, 7, 0, 0, Math.PI * 2); c.fill(); c.stroke();
-    c.fillStyle = '#fde68a';
-    c.beginPath(); c.arc(0, -7, 5, 0, Math.PI * 2); c.fill();
-    c.fillStyle = '#1e293b';
-    c.beginPath(); c.arc(0, -6.2, 4.6, 0, Math.PI, false); c.fill();
+    c.fillStyle = '#fde68a'; c.beginPath(); c.arc(0, -7, 5, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#1e293b'; c.beginPath(); c.arc(0, -6.2, 4.6, 0, Math.PI, false); c.fill();
   }
 
   function drawBusIcon(c, braking) {
-    c.fillStyle = 'rgba(0,0,0,0.48)';
-    c.beginPath(); c.roundRect(-14, -30, 28, 60, 7); c.fill();
+    c.fillStyle = 'rgba(0,0,0,0.48)'; c.beginPath(); c.roundRect(-14, -30, 28, 60, 7); c.fill();
     c.fillStyle = '#0f172a';
     c.fillRect(-14.5, -22, 3, 9); c.fillRect(11.5, -22, 3, 9);
     c.fillRect(-14.5, 13, 3, 9); c.fillRect(11.5, 13, 3, 9);
-    c.fillStyle = '#f59e0b';
-    c.strokeStyle = '#1e293b';
-    c.lineWidth = 1.5;
+    c.fillStyle = '#f59e0b'; c.strokeStyle = '#1e293b'; c.lineWidth = 1.5;
     c.beginPath(); c.roundRect(-12, -31, 24, 62, 5); c.fill(); c.stroke();
-    c.fillStyle = '#fef3c7';
-    c.beginPath(); c.roundRect(-8, -14, 16, 28, 3); c.fill();
-    c.fillStyle = '#0f172a';
-    c.beginPath(); c.roundRect(-10, -29, 20, 8, 2); c.fill();
-    c.fillStyle = '#fef08a';
-    c.fillRect(-9.5, -31.5, 5, 2.2); c.fillRect(4.5, -31.5, 5, 2.2);
+    c.fillStyle = '#fef3c7'; c.beginPath(); c.roundRect(-8, -14, 16, 28, 3); c.fill();
+    c.fillStyle = '#0f172a'; c.beginPath(); c.roundRect(-10, -29, 20, 8, 2); c.fill();
+    c.fillStyle = '#fef08a'; c.fillRect(-9.5, -31.5, 5, 2.2); c.fillRect(4.5, -31.5, 5, 2.2);
     if (braking) {
-      c.save();
-      c.shadowColor = '#ef4444'; c.shadowBlur = 12;
-      c.fillStyle = '#ff2222';
-      c.fillRect(-9.5, 29.5, 5.5, 3); c.fillRect(4, 29.5, 5.5, 3);
-      c.restore();
+      c.save(); c.shadowColor = '#ef4444'; c.shadowBlur = 12; c.fillStyle = '#ff2222';
+      c.fillRect(-9.5, 29.5, 5.5, 3); c.fillRect(4, 29.5, 5.5, 3); c.restore();
     }
   }
 
   function drawCycleIcon(c, phase) {
     const pedal = Math.sin(phase * 3.0) * 3;
-    c.fillStyle = 'rgba(0,0,0,0.38)';
-    c.beginPath(); c.ellipse(0, 2, 7, 16, 0, 0, Math.PI * 2); c.fill();
+    c.fillStyle = 'rgba(0,0,0,0.38)'; c.beginPath(); c.ellipse(0, 2, 7, 16, 0, 0, Math.PI * 2); c.fill();
     c.fillStyle = '#0f172a';
     c.beginPath(); c.roundRect(-2.2, -16, 4.4, 9, 2); c.fill();
     c.beginPath(); c.roundRect(-2.2, 7, 4.4, 9, 2); c.fill();
-    c.strokeStyle = '#cbd5e1';
-    c.lineWidth = 2.4;
+    c.strokeStyle = '#cbd5e1'; c.lineWidth = 2.4;
     c.beginPath(); c.moveTo(-10, -8); c.lineTo(10, -8); c.stroke();
-    c.fillStyle = '#10b981';
-    c.beginPath(); c.ellipse(0, 1 + pedal * 0.3, 6.5, 7, 0, 0, Math.PI * 2); c.fill();
-    c.fillStyle = '#f97316';
-    c.strokeStyle = '#fff';
-    c.lineWidth = 1.2;
+    c.fillStyle = '#10b981'; c.beginPath(); c.ellipse(0, 1 + pedal * 0.3, 6.5, 7, 0, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#f97316'; c.strokeStyle = '#fff'; c.lineWidth = 1.2;
     c.beginPath(); c.arc(0, -3, 4.5, 0, Math.PI * 2); c.fill(); c.stroke();
   }
 
-  function drawVehicleSprite(c, x, y, ang, scale = 1, braking = false) {
+  function drawVehicleSprite(c, x, y, ang, scale = 1, braking = false, sec = 0) {
+    const s = scale * state.carSize;
+
+    // 3D .GLB Model Rendering via offscreen Three.js!
+    if (state.vehicle === 'custom' && state.customType === 'glb' && glbRoot) {
+      const snap = renderGlbSnapshot(ang, sec);
+      if (snap) {
+        const size = Math.round(68 * s);
+        c.save();
+        c.drawImage(snap, x - size / 2, y - size / 2, size, size);
+        c.restore();
+      }
+      return;
+    }
+
     const tiltRatio = Math.max(0, Math.min(1, state.tilt / 70));
     const squashY = 1 - tiltRatio * 0.22;
-    const s = scale * state.carSize;
 
     c.save();
     c.translate(x, y);
     c.rotate(ang);
     c.scale(s, s * squashY);
 
-    if (state.vehicle === 'custom' && state.customVehImg) {
+    if (state.vehicle === 'custom' && state.customType === 'image' && state.customVehImg) {
       const im = state.customVehImg;
       const maxDim = 48;
       const sc = maxDim / Math.max(im.naturalWidth || 1, im.naturalHeight || 1);
@@ -1059,22 +1178,14 @@
       c.save(); c.translate(wx, -13); c.rotate(steerAng);
       c.fillStyle = '#0f172a'; c.fillRect(-1.6, -4, 3.2, 8); c.restore();
     });
-    c.fillStyle = '#ffffff';
-    c.strokeStyle = '#334155';
-    c.lineWidth = 1.4;
+    c.fillStyle = '#ffffff'; c.strokeStyle = '#334155'; c.lineWidth = 1.4;
     c.beginPath(); c.roundRect(-10.5, -22, 21, 44, 6); c.fill(); c.stroke();
-    c.fillStyle = '#0f172a';
-    c.beginPath(); c.roundRect(-7.5, -10, 15, 22, 3); c.fill();
-    c.fillStyle = '#f1f5f9';
-    c.beginPath(); c.roundRect(-6.5, -3, 13, 11, 2); c.fill();
-    c.fillStyle = '#fef08a';
-    c.fillRect(-8, -21.5, 4.5, 2.2); c.fillRect(3.5, -21.5, 4.5, 2.2);
+    c.fillStyle = '#0f172a'; c.beginPath(); c.roundRect(-7.5, -10, 15, 22, 3); c.fill();
+    c.fillStyle = '#f1f5f9'; c.beginPath(); c.roundRect(-6.5, -3, 13, 11, 2); c.fill();
+    c.fillStyle = '#fef08a'; c.fillRect(-8, -21.5, 4.5, 2.2); c.fillRect(3.5, -21.5, 4.5, 2.2);
     if (braking) {
-      c.save();
-      c.shadowColor = '#ef4444'; c.shadowBlur = 12;
-      c.fillStyle = '#ff1f1f';
-      c.fillRect(-8.5, 20.5, 5, 2.8); c.fillRect(3.5, 20.5, 5, 2.8);
-      c.restore();
+      c.save(); c.shadowColor = '#ef4444'; c.shadowBlur = 12; c.fillStyle = '#ff1f1f';
+      c.fillRect(-8.5, 20.5, 5, 2.8); c.fillRect(3.5, 20.5, 5, 2.8); c.restore();
     }
     if (state.santaOnCar) {
       c.save(); c.translate(0, 1); c.scale(0.62, 0.62);
@@ -1103,6 +1214,8 @@
   function drawOverlayOn(c, w, h, mapCanvas, carX, carY, ang, curKm, totalKm, driveFrac, spdFactor, curSec, endHoldFrac, activeClip, clipLocalSec, clipSlotSec, includeAttribution) {
     c.clearRect(0, 0, w, h);
     lastClipRect = null;
+    lastStartPinRect = null;
+    lastEndPinRect = null;
 
     const braking = spdFactor < 0.70;
     const hasMedia = Boolean(activeClip && (activeClip.videoEl || activeClip.imgEl));
@@ -1126,13 +1239,13 @@
     const isPipSwap = Boolean(hasMedia && !videoFinished && alpha > 0.02 && activeClip.position === 'pip_full');
 
     if (!isPipSwap) {
-      drawVehicleSprite(c, carX, carY, ang, 1.0, braking);
+      drawLandmarks(c, w, h);
+      drawVehicleSprite(c, carX, carY, ang, 1.0, braking, curSec);
 
-      // Start & End Circular Photo Pins!
       const sPt = map.project([state.start.lng, state.start.lat]);
       const ePt = map.project([state.end.lng, state.end.lat]);
-      drawPhotoPin(c, w, h, sPt.x, sPt.y, state.start.name, '#22c55e', state.start.pinImg);
-      drawPhotoPin(c, w, h, ePt.x, ePt.y, state.end.name, '#ef4444', state.end.pinImg);
+      lastStartPinRect = drawPhotoPin(c, w, h, sPt.x, sPt.y, state.start, '#22c55e');
+      lastEndPinRect = drawPhotoPin(c, w, h, ePt.x, ePt.y, state.end, '#ef4444');
 
       state.stops.forEach((st) => {
         if (!st.name) return;
@@ -1148,7 +1261,6 @@
         }
       });
 
-      // BIG Celebration Confetti burst on destination arrival!
       if (state.showEndConfetti && curSec >= state.durationSec - 0.1) {
         drawConfettiBurst(c, ePt.x, ePt.y - 30, curSec - (state.durationSec - 0.1), true);
       }
@@ -1198,7 +1310,7 @@
             }
           });
 
-          drawVehicleSprite(c, px + pw * (carX / w), py + ph * (carY / h), ang, 0.45, braking);
+          drawVehicleSprite(c, px + pw * (carX / w), py + ph * (carY / h), ang, 0.45, braking, curSec);
           c.restore();
 
           c.strokeStyle = '#00e5ff'; c.lineWidth = 2;
@@ -1238,29 +1350,29 @@
     drawTopDistanceBar(c, w, curKm, totalKm, driveFrac);
     drawEndSummaryCard(c, w, h, endHoldFrac, totalKm);
 
-    if (!exporting && (lastClipRect || lastSummaryRect)) {
+    if (!exporting && (lastClipRect || lastSummaryRect || lastStartPinRect || lastEndPinRect)) {
       canvas.classList.add('draggable');
-      $('drag-pill').classList.remove('hidden');
+      $('drag-pill').classList.toggle('hidden', !(lastClipRect || lastSummaryRect));
     } else {
       canvas.classList.remove('draggable');
       $('drag-pill').classList.add('hidden');
     }
 
+    // Subtle THIN low-profile copyright attribution (no chunky box)
     if (includeAttribution) {
       c.save();
-      const attr = 'Imagery © Esri, Maxar, Earthstar Geographics';
-      c.font = '600 9.5px Inter, sans-serif';
-      const aw = c.measureText(attr).width + 12;
-      c.fillStyle = 'rgba(8,13,22,0.68)';
-      c.beginPath(); c.roundRect(w - aw - 10, h - 24, aw, 16, 4); c.fill();
-      c.fillStyle = 'rgba(248,250,252,0.88)';
-      c.textAlign = 'right'; c.textBaseline = 'middle';
-      c.fillText(attr, w - 16, h - 16);
+      c.font = '400 7.5px Inter, sans-serif';
+      c.fillStyle = 'rgba(255,255,255,0.44)';
+      c.shadowColor = 'rgba(0,0,0,0.85)';
+      c.shadowBlur = 2;
+      c.textAlign = 'right';
+      c.textBaseline = 'bottom';
+      c.fillText('Imagery © Esri', w - 10, h - 8);
       c.restore();
     }
 
-    // Animated Gradient Border drawn LAST so it neatly seals all 4 edges!
-    drawAnimatedFrameBorder(c, w, h, curSec);
+    // Smooth Water-Wave Flowing Gradient Border!
+    drawFlowingWaveBorder(c, w, h, curSec);
   }
 
   function findActiveClip(km) {
@@ -1398,45 +1510,62 @@
     rafId = requestAnimationFrame(loop);
   }
 
-  // Dragging handler for BOTH Clip Cards AND End Summary Card!
+  // Interactive Dragging for Clip Card, Summary Card, Start Pin, AND End Pin!
+  function hitTest(r, mx, my) {
+    return r && mx >= r.cx && mx <= r.cx + r.cw && my >= r.cy && my <= r.cy + r.ch;
+  }
   canvas.addEventListener('mousedown', (e) => {
     if (exporting) return;
     const rect = canvas.getBoundingClientRect();
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
 
-    if (lastSummaryRect) {
-      const { cx, cy, cw, ch } = lastSummaryRect;
-      if (mx >= cx && mx <= cx + cw && my >= cy && my <= cy + ch) {
-        dragTarget = 'summary';
-        dragOffsetX = mx - (cx + cw / 2);
-        dragOffsetY = my - (cy + ch / 2);
-        e.preventDefault();
-        return;
-      }
+    if (hitTest(lastSummaryRect, mx, my)) {
+      dragTarget = 'summary';
+      dragOffsetX = mx - (lastSummaryRect.cx + lastSummaryRect.cw / 2);
+      dragOffsetY = my - (lastSummaryRect.cy + lastSummaryRect.ch / 2);
+      e.preventDefault();
+      return;
     }
-    if (lastClipRect) {
-      const { clip, cx, cy, cw, ch } = lastClipRect;
-      if (mx >= cx && mx <= cx + cw && my >= cy && my <= cy + ch) {
-        dragTarget = 'clip';
-        dragOffsetX = mx - (cx + cw / 2);
-        dragOffsetY = my - (cy + ch / 2);
-        clip.position = 'custom';
-        e.preventDefault();
-      }
+    if (hitTest(lastClipRect, mx, my)) {
+      dragTarget = 'clip';
+      dragOffsetX = mx - (lastClipRect.cx + lastClipRect.cw / 2);
+      dragOffsetY = my - (lastClipRect.cy + lastClipRect.ch / 2);
+      lastClipRect.clip.position = 'custom';
+      e.preventDefault();
+      return;
+    }
+    if (hitTest(lastEndPinRect, mx, my)) {
+      dragTarget = 'endPin';
+      dragOffsetX = mx - state.end.offX;
+      dragOffsetY = my - state.end.offY;
+      e.preventDefault();
+      return;
+    }
+    if (hitTest(lastStartPinRect, mx, my)) {
+      dragTarget = 'startPin';
+      dragOffsetX = mx - state.start.offX;
+      dragOffsetY = my - state.start.offY;
+      e.preventDefault();
     }
   });
   window.addEventListener('mousemove', (e) => {
     if (!dragTarget) return;
     const rect = canvas.getBoundingClientRect();
-    const mx = e.clientX - rect.left - dragOffsetX;
-    const my = e.clientY - rect.top - dragOffsetY;
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
     if (dragTarget === 'summary') {
-      state.summaryXPct = Math.max(15, Math.min(85, (mx / rect.width) * 100));
-      state.summaryYPct = Math.max(15, Math.min(88, (my / rect.height) * 100));
+      state.summaryXPct = Math.max(15, Math.min(85, ((mx - dragOffsetX) / rect.width) * 100));
+      state.summaryYPct = Math.max(15, Math.min(88, ((my - dragOffsetY) / rect.height) * 100));
     } else if (dragTarget === 'clip' && lastClipRect) {
-      lastClipRect.clip.xPct = Math.max(10, Math.min(90, (mx / rect.width) * 100));
-      lastClipRect.clip.yPct = Math.max(12, Math.min(88, (my / rect.height) * 100));
+      lastClipRect.clip.xPct = Math.max(10, Math.min(90, ((mx - dragOffsetX) / rect.width) * 100));
+      lastClipRect.clip.yPct = Math.max(12, Math.min(88, ((my - dragOffsetY) / rect.height) * 100));
+    } else if (dragTarget === 'endPin') {
+      state.end.offX = Math.max(-140, Math.min(140, mx - dragOffsetX));
+      state.end.offY = Math.max(-140, Math.min(140, my - dragOffsetY));
+    } else if (dragTarget === 'startPin') {
+      state.start.offX = Math.max(-140, Math.min(140, mx - dragOffsetX));
+      state.start.offY = Math.max(-140, Math.min(140, my - dragOffsetY));
     }
     renderAtSec(elapsedSec, true, 0.016);
   });
@@ -1481,7 +1610,7 @@
       $('btn-play').textContent = '❚❚ Pause';
       cancelAnimationFrame(rafId);
       rafId = requestAnimationFrame(loop);
-      toast('✓ Route तैयार है — Photo Pins, Gradient Border & Big Confetti चालू!');
+      toast('✓ Route तैयार है — .GLB 3D Model, Wave Border & Landmarks चालू!');
     } catch {
       toast('रास्ता नहीं मिला — Start/End लोकेशन चेक करें।');
     } finally {
@@ -1538,6 +1667,7 @@
     abortExport = false;
     playing = false;
     stopPassTimes = {};
+    glbClockPrev = startSec;
     cancelAnimationFrame(rafId);
     $('btn-export').disabled = true;
     $('btn-stop-export').classList.remove('hidden');
@@ -1561,7 +1691,7 @@
     comp.height = outH;
     const compCtx = comp.getContext('2d', { alpha: false });
     const mapCanvas = map.getCanvas();
-    const fileBase = `mapstudio-step9-${state.vehicle}-${fps}fps-${startSec}s-to-${startSec + lenSec}s.mp4`;
+    const fileBase = `mapstudio-step10-${state.vehicle}-${fps}fps-${startSec}s-to-${startSec + lenSec}s.mp4`;
 
     try {
       const muxer = new Mp4Muxer.Muxer({
@@ -1688,7 +1818,20 @@
     if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
   });
 
-  // Vehicle Buttons
+  // Landmark Controls
+  $('opt-show-landmarks').addEventListener('change', (e) => {
+    state.showLandmarks = e.target.checked;
+    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
+  });
+  $('btn-add-landmark').addEventListener('click', () => {
+    const c = map.getCenter();
+    state.landmarks.push({ id: `lm_${Date.now()}`, name: 'खास जगह', lat: c.lat, lng: c.lng });
+    renderLandmarksList();
+    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
+    toast('मैप के केंद्र पर जगह जोड़ दी गई — नाम एडिट करें!');
+  });
+
+  // Vehicle Buttons + GLB / 2D Custom Upload
   document.querySelectorAll('.veh-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       document.querySelectorAll('.veh-btn').forEach((b) => b.classList.remove('active'));
@@ -1702,14 +1845,35 @@
   $('custom-veh-file').addEventListener('change', (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const url = URL.createObjectURL(file);
-    const im = new Image();
-    im.onload = () => {
-      state.customVehImg = im;
-      $('custom-veh-name').textContent = `✓ अपलोड हो गया: ${file.name.slice(0, 24)}`;
-      if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
-    };
-    im.src = url;
+    const lower = file.name.toLowerCase();
+    if (lower.endsWith('.glb') || lower.endsWith('.gltf')) {
+      loadGlbFile(file);
+    } else {
+      const url = URL.createObjectURL(file);
+      const im = new Image();
+      im.onload = () => {
+        state.customType = 'image';
+        state.customVehImg = im;
+        $('glb-controls').classList.add('hidden');
+        $('custom-veh-name').textContent = `✓ अपलोड हो गया: ${file.name.slice(0, 24)}`;
+        if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
+      };
+      im.src = url;
+    }
+  });
+
+  $('btn-glb-rot').addEventListener('click', () => {
+    state.glbRotOffset = (state.glbRotOffset + Math.PI / 2) % (Math.PI * 2);
+    if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
+  });
+  $('btn-glb-anim').addEventListener('click', () => {
+    state.glbAnimOn = !state.glbAnimOn;
+    $('btn-glb-anim').textContent = state.glbAnimOn ? '▶ Anim ON' : '❚❚ Anim OFF';
+    $('btn-glb-anim').classList.toggle('active', state.glbAnimOn);
+  });
+  $('opt-glb-speed').addEventListener('input', (e) => {
+    state.glbAnimSpeed = Number(e.target.value);
+    $('val-glb-speed').textContent = `${state.glbAnimSpeed.toFixed(1)}x`;
   });
 
   $('opt-santa-on-car').addEventListener('change', (e) => {

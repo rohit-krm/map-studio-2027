@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MapStudio Step 9 — Photo Pins, Gradient Border, Glass Summary & Big End Confetti</title>
+  <title>MapStudio Step 10 — GLB 3D Models, Flowing Wave Border, Landmarks & Draggable Photo Pins</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&family=Noto+Sans+Devanagari:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Devanagari:wght@500;600;700;800&display=swap" rel="stylesheet" />
   <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
   <link rel="stylesheet" href="./style.css" />
 </head>
@@ -14,11 +14,11 @@
   <div class="app-shell">
     <aside class="panel">
       <div class="brand">
-        <span class="badge">STEP 9 • PHOTO PINS • GRADIENT BORDER • END CONFETTI</span>
+        <span class="badge">STEP 10 • 3D .GLB • WAVE BORDER • LANDMARKS • DRAG PINS</span>
         <h1>MapStudio Content Engine</h1>
       </div>
 
-      <!-- 1. Locations + Circular Photo Pins -->
+      <!-- 1. Locations + Draggable Circular Photo Pins -->
       <div class="card">
         <label class="label">1. Initial Location (Start)</label>
         <div class="row">
@@ -47,25 +47,36 @@
           <span>Photo Pin Size: <strong id="val-pin-size">1.0x</strong></span>
           <input id="opt-pin-size" type="range" min="0.7" max="1.8" step="0.1" value="1.0" />
         </label>
+        <small class="hint">टिप: प्रिव्यू में Photo Pin को माउस से पकड़कर दाएँ/बाएँ/ऊपर सरका सकते हैं।</small>
       </div>
 
-      <!-- 2. Moving Object / Vehicle Selector -->
+      <!-- 2. Moving Object / Vehicle Selector (Supports .GLB / .GLTF 3D Models!) -->
       <div class="card">
-        <label class="label">3. Moving Object / Vehicle</label>
+        <label class="label">3. Moving Object / 3D Model</label>
         <div class="veh-grid">
           <button class="veh-btn active" data-veh="car">🚗 SUV</button>
           <button class="veh-btn" data-veh="santa">🎅 Santa</button>
           <button class="veh-btn" data-veh="runner">🏃 Runner</button>
           <button class="veh-btn" data-veh="bus">🚌 Bus</button>
           <button class="veh-btn" data-veh="cycle">🚴 Cycle</button>
-          <button class="veh-btn" data-veh="custom">📎 Custom</button>
+          <button class="veh-btn" data-veh="custom">🧊 .GLB / Custom</button>
         </div>
         <div id="custom-veh-box" class="hidden" style="margin-top:4px;">
-          <label class="btn-chip" style="display:inline-block; cursor:pointer; width:100%; text-align:center;">
-            📤 PNG / WebP / SVG / GIF अपलोड करें (Top-View ↑)
-            <input id="custom-veh-file" type="file" accept="image/png,image/webp,image/svg+xml,image/gif" class="hidden" />
+          <label class="btn-chip" style="display:inline-block; cursor:pointer; width:100%; text-align:center; border-color:var(--accent); color:var(--accent);">
+            📤 .GLB / .GLTF / PNG / WebP / GIF अपलोड करें
+            <input id="custom-veh-file" type="file" accept=".glb,.gltf,model/gltf-binary,model/gltf+json,image/png,image/webp,image/svg+xml,image/gif" class="hidden" />
           </label>
-          <small id="custom-veh-name" class="hint" style="display:block; margin-top:3px;">टिप: टॉप-व्यू इमेज में ऑब्जेक्ट का मुंह ऊपर (North) हो।</small>
+          <div id="glb-controls" class="hidden" style="margin-top:6px; display:flex; flex-direction:column; gap:5px;">
+            <div class="row">
+              <button id="btn-glb-rot" class="btn-chip" style="flex:1;">↻ Rotate 90° (Front ↑)</button>
+              <button id="btn-glb-anim" class="btn-chip active" style="flex:1;">▶ Anim ON</button>
+            </div>
+            <label class="slider-row">
+              <span>3D Anim Speed: <strong id="val-glb-speed">1.0x</strong></span>
+              <input id="opt-glb-speed" type="range" min="0.2" max="2.5" step="0.1" value="1.0" />
+            </label>
+          </div>
+          <small id="custom-veh-name" class="hint" style="display:block; margin-top:3px;">अब आप <strong>3D Object Studio</strong> से डाउनलोड की गई <strong>.glb</strong> फ़ाइल सीधे अपलोड कर सकते हैं!</small>
         </div>
         <label class="check-row" style="margin-top:2px;">
           <input id="opt-santa-on-car" type="checkbox" />
@@ -73,7 +84,7 @@
         </label>
       </div>
 
-      <!-- 3. Orientation, Camera Mode & Animated Video Border -->
+      <!-- 3. Orientation, Camera Mode & Wave Gradient Border -->
       <div class="card">
         <label class="label">Video Orientation</label>
         <div class="seg">
@@ -90,12 +101,12 @@
           <span>हल्का N-E-S-W कंपास (केवल North-Up में)</span>
         </label>
         <div class="grid-2" style="margin-top:4px;">
-          <label class="mini-label">Frame Border Theme
+          <label class="mini-label">Wave Border Theme
             <select id="opt-border-style">
-              <option value="cyan_gold" selected>Cyan → Gold</option>
-              <option value="sunset">Sunset Glow</option>
-              <option value="neon_green">Neon Green</option>
-              <option value="tricolor">Tricolor</option>
+              <option value="cyan_gold" selected>Cyan → Gold Wave</option>
+              <option value="sunset">Sunset Wave</option>
+              <option value="neon_green">Neon Green Wave</option>
+              <option value="tricolor">Tricolor Wave</option>
               <option value="none">Off (No Border)</option>
             </select>
           </label>
@@ -105,7 +116,21 @@
         </div>
       </div>
 
-      <!-- 4. Zoom, Tilt, Car Position & Asymmetric Speed Curve -->
+      <!-- 4. Nearby Places / Manual Landmarks (Hindi Subtle Labels) -->
+      <div class="card">
+        <div class="row-between">
+          <label class="label">Nearby Places (खास जगहें)</label>
+          <button id="btn-add-landmark" class="btn-chip">+ जगह जोड़ें</button>
+        </div>
+        <label class="check-row">
+          <input id="opt-show-landmarks" type="checkbox" checked />
+          <span>मैप पर हिंदी में हल्के नाम दिखाएँ</span>
+        </label>
+        <small class="hint">मैप पर क्लिक करके जगह चुनने के बाद <strong>+ जगह जोड़ें</strong> दबाएँ।</small>
+        <div id="landmarks-list" class="clips-list"></div>
+      </div>
+
+      <!-- 5. Zoom, Tilt, Car Position & Asymmetric Speed Curve -->
       <div class="card">
         <label class="check-row">
           <input id="opt-top-bar" type="checkbox" checked />
@@ -125,7 +150,7 @@
         </label>
         <label class="slider-row">
           <span>Object Size: <strong id="val-car-size">1.0x</strong></span>
-          <input id="opt-car-size" type="range" min="0.6" max="2.2" step="0.1" value="1.0" />
+          <input id="opt-car-size" type="range" min="0.6" max="2.5" step="0.1" value="1.0" />
         </label>
         <label class="slider-row">
           <span>Car Position (नीचे ↔ ऊपर): <strong id="val-car-offset">62%</strong></span>
@@ -153,7 +178,7 @@
         </label>
       </div>
 
-      <!-- 5. End Journey Summary Card (Glassmorphism + Drag + Big Confetti, NO Time!) -->
+      <!-- 6. End Journey Summary Card -->
       <div class="card">
         <div class="row-between">
           <label class="check-row">
@@ -167,30 +192,27 @@
         </div>
         <input id="summary-title" type="text" value="सफर पूरा हुआ!" placeholder="Summary टाइटल..." />
         <input id="summary-text" type="text" value="जौनपुर शाही पुल से गुजर ताल तक की यात्रा" placeholder="Summary लाइन लिखें..." />
-        <small class="hint">अंतिम 3 सेकंड में प्रिव्यू पर रोककर कार्ड को <strong>माउस से ड्रैग</strong> कर सकते हैं।</small>
       </div>
 
-      <!-- 6. Stops -->
+      <!-- 7. Stops -->
       <div class="card">
         <div class="row-between">
           <label class="label">Stops (रंग, Confetti, Slow/Halt)</label>
           <button id="btn-add-stop" class="btn-chip">+ स्टॉप</button>
         </div>
-        <small class="hint">स्टॉप से <strong>पहले</strong> स्लो होगा, पार होते ही तुरंत पिकअप लेगा!</small>
         <div id="stops-list" class="clips-list"></div>
       </div>
 
-      <!-- 7. In-Video Clips / Photos -->
+      <!-- 8. In-Video Clips / Photos -->
       <div class="card">
         <div class="row-between">
           <label class="label">In-Video Clips / Photos</label>
           <button id="btn-add-clip" class="btn-chip">+ क्लिप रेंज</button>
         </div>
-        <small class="hint">प्रिव्यू में Pause/Scrub करके कार्ड को <strong>माउस से ड्रैग</strong> करें।</small>
         <div id="clips-list" class="clips-list"></div>
       </div>
 
-      <!-- 8. Direct MP4 Export Control -->
+      <!-- 9. Direct MP4 Export Control -->
       <div class="card">
         <label class="label">Direct MP4 Export (WebCodecs H.264)</label>
         <div class="seg" style="margin-bottom:2px;">
@@ -209,10 +231,10 @@
           <button id="btn-export" class="btn-export" style="flex:1;" disabled>⬇ Export MP4 (0s → 10s)</button>
           <button id="btn-stop-export" class="btn-stop hidden">⛔ Stop</button>
         </div>
-        <small id="exp-status" class="hint">सीधे <strong>.mp4</strong> फ़ाइल डाउनलोड होगी (Border & Photo Pins के साथ)।</small>
+        <small id="exp-status" class="hint">सीधे <strong>.mp4</strong> फ़ाइल डाउनलोड होगी।</small>
       </div>
 
-      <!-- 9. Playback -->
+      <!-- 10. Playback -->
       <button id="btn-build" class="btn-primary">🚗 Route बनाएँ & Play करें</button>
       <div class="row">
         <button id="btn-play" class="btn-secondary" disabled>❚❚ Pause</button>
@@ -241,6 +263,14 @@
 
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.3/build/mp4-muxer.min.js"></script>
-  <script src="./js/app.js"></script>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+  <script type="module" src="./js/app.js"></script>
 </body>
 </html>
