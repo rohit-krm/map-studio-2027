@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MapStudio Step 1 — Satellite + Street View Test + Partial MP4 Export</title>
+  <title>MapStudio — Dynamic Zoom & In-Video Clip (No API Key)</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&family=Noto+Sans+Devanagari:wght@600;700;800&display=swap" rel="stylesheet" />
@@ -14,8 +14,8 @@
   <div class="app-shell">
     <aside class="panel">
       <div class="brand">
-        <span class="badge">STEP 1 • NO API KEY</span>
-        <h1>MapStudio Satellite & Export</h1>
+        <span class="badge">NO API KEY • IN-VIDEO RENDER</span>
+        <h1>MapStudio Car + Zoom</h1>
       </div>
 
       <!-- 1. Locations -->
@@ -37,39 +37,43 @@
         <input id="end-name" type="text" value="गुजर ताल, जौनपुर" placeholder="End नाम..." />
       </div>
 
-      <!-- 2. Video Orientation (Horizontal / Vertical) -->
+      <!-- 2. Video Orientation -->
       <div class="card">
-        <label class="label">Video Orientation (आकार)</label>
+        <label class="label">Video Orientation</label>
         <div class="seg">
           <button id="ori-vertical" class="seg-btn active">📱 Vertical (9:16)</button>
           <button id="ori-horizontal" class="seg-btn">🖥️ Horizontal (16:9)</button>
         </div>
       </div>
 
-      <!-- 3. Zoom, Tilt & Speed -->
+      <!-- 3. Dynamic Zoom-In & Speed -->
       <div class="card">
-        <label class="slider-row">
-          <span>Zoom: <strong id="val-zoom">14.5</strong></span>
-          <input id="opt-zoom" type="range" min="10" max="17" step="0.5" value="14.5" />
+        <label class="check-row">
+          <input id="opt-dyn-zoom" type="checkbox" checked />
+          <span>🚁 Dynamic Zoom-In (मोड़/रेंज पर अपने-आप ज़ूम)</span>
         </label>
         <label class="slider-row">
-          <span>Tilt (3D झुकाव): <strong id="val-tilt">45°</strong></span>
-          <input id="opt-tilt" type="range" min="0" max="60" step="5" value="45" />
+          <span>Base Zoom: <strong id="val-zoom">14.2</strong></span>
+          <input id="opt-zoom" type="range" min="11" max="16.5" step="0.2" value="14.2" />
         </label>
         <label class="slider-row">
-          <span>Total Route Duration: <strong id="val-duration">30s</strong></span>
-          <input id="opt-duration" type="range" min="10" max="90" step="1" value="30" />
+          <span>Tilt (3D झुकाव): <strong id="val-tilt">48°</strong></span>
+          <input id="opt-tilt" type="range" min="0" max="60" step="5" value="48" />
+        </label>
+        <label class="slider-row">
+          <span>Total Route Duration: <strong id="val-duration">24s</strong></span>
+          <input id="opt-duration" type="range" min="10" max="90" step="1" value="24" />
         </label>
       </div>
 
-      <!-- 4. Street View Instant Test (No API Key!) -->
+      <!-- 4. In-Video Real Clip / Photo Range (Renders INSIDE MP4, NO external tab!) -->
       <div class="card">
-        <label class="label">Google Street View (No-Key Test)</label>
-        <div class="row">
-          <button id="btn-sv-start" class="btn-secondary">Start पर खोलें</button>
-          <button id="btn-sv-current" class="btn-secondary">Car जगह पर खोलें</button>
+        <div class="row-between">
+          <label class="label">In-Video Road Clip / Photo</label>
+          <button id="btn-add-clip" class="btn-chip">+ रेंज जोड़ें</button>
         </div>
-        <small class="hint">एक क्लिक में exact GPS पॉइंट पर Google Maps Street View खुलेगा।</small>
+        <small class="hint">बाहर कोई लिंक नहीं खुलेगा — यहाँ जोड़ी हुई रोड फोटो/वीडियो सीधे वीडियो के अंदर चलेगी और MP4 में एक्सपोर्ट होगी।</small>
+        <div id="clips-list" class="clips-list"></div>
       </div>
 
       <!-- 5. Partial Export Control -->
@@ -95,7 +99,7 @@
       </div>
       <div class="meta-bar">
         <span id="dist-text">दूरी: -- km</span>
-        <span id="prog-text">0.0s / 30.0s</span>
+        <span id="prog-text">0.0s / 24.0s</span>
       </div>
       <input id="scrubber" type="range" min="0" max="1000" value="0" disabled />
     </aside>
