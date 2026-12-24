@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MapStudio Step 3 — North-Up, Stops, PiP & Clip Positioning</title>
+  <title>MapStudio Step 4 — Fixed Boards, 1x Video Auto-Cut, Audio & Stop Export</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&family=Noto+Sans+Devanagari:wght@600;700;800&display=swap" rel="stylesheet" />
@@ -14,8 +14,8 @@
   <div class="app-shell">
     <aside class="panel">
       <div class="brand">
-        <span class="badge">STEP 3 • NO API KEY • FULL IN-VIDEO EDIT</span>
-        <h1>MapStudio Pro Controls</h1>
+        <span class="badge">STEP 4 • FIXED BOARDS • 1x AUTO-CUT • STOP EXPORT</span>
+        <h1>MapStudio Content Engine</h1>
       </div>
 
       <!-- 1. Locations -->
@@ -49,13 +49,14 @@
           <button id="cam-follow" class="seg-btn active">🚁 Drone Follow</button>
           <button id="cam-north" class="seg-btn">🧭 North-Up (Fixed)</button>
         </div>
-        <label class="check-row" style="margin-top:2px;">
-          <input id="opt-compass" type="checkbox" checked />
-          <span>हल्का N-E-S-W कंपास दिखाएँ</span>
+        <!-- Compass checkbox ONLY enabled in North-Up mode -->
+        <label id="compass-row" class="check-row disabled-row" style="margin-top:2px;">
+          <input id="opt-compass" type="checkbox" checked disabled />
+          <span>हल्का N-E-S-W कंपास (केवल North-Up में)</span>
         </label>
       </div>
 
-      <!-- 3. Dynamic Zoom-In, Tilt up to 75°, Speed -->
+      <!-- 3. Dynamic Zoom-In, Tilt, Speed & End Zoom Hold -->
       <div class="card">
         <label class="check-row">
           <input id="opt-dyn-zoom" type="checkbox" checked />
@@ -66,19 +67,23 @@
           <input id="opt-zoom" type="range" min="11" max="16.5" step="0.2" value="14.2" />
         </label>
         <label class="slider-row">
-          <span>Tilt (3D झुकाव 0°–75°): <strong id="val-tilt">55°</strong></span>
-          <input id="opt-tilt" type="range" min="0" max="75" step="5" value="55" />
+          <span>Tilt (3D झुकाव 0°–70°): <strong id="val-tilt">50°</strong></span>
+          <input id="opt-tilt" type="range" min="0" max="70" step="5" value="50" />
         </label>
         <label class="slider-row">
           <span>Total Route Duration: <strong id="val-duration">24s</strong></span>
           <input id="opt-duration" type="range" min="10" max="90" step="1" value="24" />
         </label>
+        <label class="slider-row">
+          <span>End Zoom Hold (मंज़िल पर): <strong id="val-endhold">0s</strong></span>
+          <input id="opt-endhold" type="range" min="0" max="6" step="0.5" value="0" />
+        </label>
       </div>
 
-      <!-- 4. Stops (Perspective Posters: far small -> near big -> passed small) -->
+      <!-- 4. Stops (Road-Fixed Boards — NO edge sticking!) -->
       <div class="card">
         <div class="row-between">
-          <label class="label">Stops (दूर से बड़ा होने वाला बोर्ड)</label>
+          <label class="label">Stops (सड़क पर गड़े हुए बोर्ड)</label>
           <button id="btn-add-stop" class="btn-chip">+ स्टॉप</button>
         </div>
         <div class="seg three">
@@ -89,28 +94,35 @@
         <div id="stops-list" class="clips-list"></div>
       </div>
 
-      <!-- 5. In-Video Road Clip / Photo + Position, Size & PiP Swap -->
+      <!-- 5. In-Video Clips / Photos (1.0x Normal Speed + Auto-Cut + Timeline + Audio) -->
       <div class="card">
         <div class="row-between">
           <label class="label">In-Video Clips / Photos</label>
           <button id="btn-add-clip" class="btn-chip">+ क्लिप रेंज</button>
         </div>
-        <small class="hint">हर क्लिप की पोजीशन, साइज और PiP (मैप कोने में छोटा) अलग-अलग सेट करें।</small>
+        <small class="hint">वीडियो हमेशा <strong>1.0x नॉर्मल स्पीड</strong> पर चलेगा — जितनी रेंज होगी, बस उतना ही ऑटो-कट होगा।</small>
         <div id="clips-list" class="clips-list"></div>
       </div>
 
-      <!-- 6. Partial Export Control -->
+      <!-- 6. Partial Export Control + Stop Export Button -->
       <div class="card">
-        <label class="label">Export Control (MP4)</label>
+        <label class="label">Export Control (MP4 + Audio)</label>
         <div class="grid-2">
           <label class="mini-label">Start (sec)
-            <input id="exp-start" type="number" min="0" max="89" step="1" value="0" />
+            <input id="exp-start" type="number" min="0" max="95" step="1" value="0" />
           </label>
           <label class="mini-label">Length (sec)
-            <input id="exp-length" type="number" min="2" max="90" step="1" value="10" />
+            <input id="exp-length" type="number" min="2" max="96" step="1" value="10" />
           </label>
         </div>
-        <button id="btn-export" class="btn-export" disabled>⬇ Export MP4 (0s → 10s)</button>
+        <label class="check-row">
+          <input id="opt-include-audio" type="checkbox" checked />
+          <span>अपलोड वीडियो की आवाज़ (Audio) शामिल करें</span>
+        </label>
+        <div class="row">
+          <button id="btn-export" class="btn-export" style="flex:1;" disabled>⬇ Export MP4 (0s → 10s)</button>
+          <button id="btn-stop-export" class="btn-stop hidden">⛔ Stop</button>
+        </div>
         <small id="exp-status" class="hint">पहले Route बनाएँ, फिर जितना हिस्सा चाहिए उतना एक्सपोर्ट करें।</small>
       </div>
 
