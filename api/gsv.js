@@ -1,5 +1,4 @@
 // Future Google Street View Static API Proxy
-// Set GOOGLE_MAPS_API_KEY in Vercel Environment Variables when ready!
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
@@ -7,10 +6,7 @@ export default async function handler(req, res) {
 
   const apiKey = process.env.GOOGLE_MAPS_API_KEY;
   if (!apiKey) {
-    return res.status(503).json({
-      configured: false,
-      message: 'GOOGLE_MAPS_API_KEY not configured yet.'
-    });
+    return res.status(503).json({ configured: false, message: 'GOOGLE_MAPS_API_KEY not configured yet.' });
   }
 
   const lat = Number(req.query.lat);

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MapStudio Pro — 2-Step Creative Studio</title>
+  <title>MapStudio Pro — AI Stops, Global Miles/KM, 3D Props &amp; Moving Border</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Hind:wght@500;600;700&family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Devanagari:wght@500;600;700;800&family=Poppins:wght@500;600;700;800&display=swap" rel="stylesheet" />
@@ -17,20 +17,20 @@
       <div class="topbar-brand">
         <span class="logo-dot"></span>
         <div>
-          <div class="brand-title">MapStudio <span class="brand-pro">PRO</span></div>
-          <div class="brand-sub">3D Route &amp; Reel Creator</div>
+          <div class="brand-title">MapStudio <span class="brand-pro">PRO AI</span></div>
+          <div class="brand-sub">Global 3D Route &amp; Reel Creator</div>
         </div>
       </div>
 
       <nav class="stepper" aria-label="Studio Steps">
         <button id="nav-step-1" class="step-pill active">
           <span class="step-num">1</span>
-          <span>Style, 3D &amp; Hook Setup</span>
+          <span>Style, AI, Flag &amp; 3D Setup</span>
         </button>
         <span class="step-div">→</span>
         <button id="nav-step-2" class="step-pill">
           <span class="step-num">2</span>
-          <span>Locations, Preview &amp; Export</span>
+          <span>Locations, AI Stops &amp; Export</span>
         </button>
       </nav>
 
@@ -41,16 +41,95 @@
     </header>
 
     <!-- ===================================================== -->
-    <!-- STEP 1: CLEAN BENTO-GRID SETUP (NON-LOCATION SETTINGS)-->
+    <!-- STEP 1: CLEAN BENTO-GRID SETUP                        -->
     <!-- ===================================================== -->
     <section id="view-step-1" class="step1-view">
       <div class="step1-inner">
         <div class="step1-hero">
           <div>
-            <h2>Step 1: Apna Video Style, 3D Models &amp; Camera Set Karein</h2>
-            <p>Vehicle, 3D .GLB, Opening Hook, Camera aur Finale (Happy Kids + Confetti) yahan ek saath clean tarike se set karein — fir Next dabakar Map &amp; Locations par jaayein.</p>
+            <h2>Step 1: Region, AI Setup, 3D Models &amp; Visual Style</h2>
+            <p>India (KM) ya USA/Global (Miles), Country Flag (.GLB), Gemini AI Key, Golden Header Title, Moving Border aur 3D Models yahan set karein — fir Next dabakar Map &amp; AI Stops par jaayein.</p>
           </div>
           <button id="btn-go-step2-hero" class="btn-primary-lg">Next: Locations &amp; Map Preview →</button>
+        </div>
+
+        <!-- TOP FULL-WIDTH CARD: REGION, UNITS, COUNTRY FLAG & GEMINI AI -->
+        <div class="bento-card card-emerald">
+          <div class="grid-2-wide">
+            <div class="sub-col">
+              <div class="card-header">
+                <span class="card-icon">🌍</span>
+                <div>
+                  <h3>Region, Language, Units &amp; Country Flag</h3>
+                  <small>India = KM | USA/UK = Miles (Auto-Calculation &amp; Formatting)</small>
+                </div>
+              </div>
+              <div class="grid-2">
+                <label class="mini-label">Target Region &amp; Units
+                  <select id="opt-region">
+                    <option value="india_hi" selected>🇮🇳 India (हिंदी • km)</option>
+                    <option value="india_en">🇮🇳 India (English • km)</option>
+                    <option value="us_en">🇺🇸 USA (English • miles)</option>
+                    <option value="uk_en">🇬🇧 UK (English • miles)</option>
+                    <option value="global_mi">🌍 Global (English • miles)</option>
+                    <option value="global_km">🌍 Global (English • km)</option>
+                  </select>
+                </label>
+                <label class="mini-label">Country Flag (Top-Left)
+                  <select id="opt-flag-country">
+                    <option value="IN" selected>🇮🇳 India Flag</option>
+                    <option value="US">🇺🇸 USA Flag</option>
+                    <option value="GB">🇬🇧 UK Flag</option>
+                    <option value="CA">🇨🇦 Canada Flag</option>
+                    <option value="AU">🇦🇺 Australia Flag</option>
+                    <option value="FR">🇫🇷 France Flag</option>
+                    <option value="DE">🇩🇪 Germany Flag</option>
+                    <option value="JP">🇯🇵 Japan Flag</option>
+                    <option value="custom">🧊 Custom 3D .GLB / PNG Flag</option>
+                  </select>
+                </label>
+              </div>
+              <div class="row-between" style="flex-wrap:wrap;">
+                <label class="check-row">
+                  <input id="opt-show-flag" type="checkbox" checked />
+                  <span>🚩 Top-Left में Country Flag दिखाएँ</span>
+                </label>
+                <label class="btn-chip" style="cursor:pointer; border-color:var(--green); color:#86efac;">
+                  📤 3D Flag .GLB / PNG अपलोड
+                  <input id="flag-file" type="file" accept=".glb,.gltf,model/gltf-binary,model/gltf+json,image/png,image/webp,image/gif" class="hidden" />
+                </label>
+              </div>
+              <div class="grid-2" style="align-items:center;">
+                <label class="slider-row">
+                  <span>Flag Size: <strong id="val-flag-size">1.0x</strong></span>
+                  <input id="opt-flag-size" type="range" min="0.6" max="2.2" step="0.1" value="1.0" />
+                </label>
+                <small id="flag-file-name" class="hint">Built-in Waving Flag ON (या अपनी .GLB फ्लैग अपलोड करें)</small>
+              </div>
+            </div>
+
+            <div class="sub-col ai-col">
+              <div class="card-header">
+                <span class="card-icon">🤖</span>
+                <div>
+                  <h3>Gemini AI Key (Local Storage)</h3>
+                  <small>AI से ऑटोमेटिक स्टॉप्स जनरेट व अपडेट करने के लिए</small>
+                </div>
+              </div>
+              <div class="row">
+                <input id="gemini-api-key" type="password" placeholder="AIzaSy... (Google AI Studio API Key)" />
+                <button id="btn-save-key" class="btn-chip active">💾 Save</button>
+              </div>
+              <div class="grid-2">
+                <label class="mini-label">Gemini Model
+                  <input id="gemini-model" type="text" value="gemini-2.5-flash" placeholder="gemini-2.5-flash" />
+                </label>
+                <div style="display:flex; align-items:flex-end;">
+                  <small id="gemini-key-status" class="hint">API Key सिर्फ़ आपके ब्राउज़र (Local) में सेव रहेगी।</small>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
 
         <div class="bento-grid">
@@ -60,7 +139,7 @@
               <span class="card-icon">🧊</span>
               <div>
                 <h3>Moving Object / 3D Model</h3>
-                <small>Route par chalne wala vehicle ya 3D .GLB</small>
+                <small>गाड़ी की स्पीड के हिसाब से एनिमेशन + रुकने पर ऑटो-स्टॉप</small>
               </div>
             </div>
             <div class="veh-grid">
@@ -86,7 +165,7 @@
                   <input id="opt-glb-speed" type="range" min="0.2" max="2.5" step="0.1" value="1.0" />
                 </label>
               </div>
-              <small id="custom-veh-name" class="hint"><strong>3D Object Studio</strong> ki animated <strong>.glb</strong> file seedhe upload karein.</small>
+              <small id="custom-veh-name" class="hint"><strong>3D Object Studio</strong> की animated <strong>.glb</strong> फ़ाइल सीधे अपलोड करें।</small>
             </div>
             <label class="slider-row">
               <span>Object Size (रास्ते में): <strong id="val-car-size">1.2x</strong></span>
@@ -94,48 +173,82 @@
             </label>
             <label class="check-row">
               <input id="opt-santa-on-car" type="checkbox" />
-              <span>🎅 Car ke upar Santa bithayein (SUV mode mein)</span>
+              <span>🎅 Car के ऊपर Santa बैठाएँ (SUV mode में)</span>
             </label>
           </div>
 
-          <!-- Card 2: Opening Attention Hook -->
+          <!-- Card 2: Header Title, Moving Border & Opening Hook -->
           <div class="bento-card card-blue">
             <div class="card-header">
-              <span class="card-icon">⚡</span>
+              <span class="card-icon">✨</span>
               <div>
-                <h3>Opening Hook (First 2 Seconds)</h3>
-                <small>High-Zoom se start + Realistic Jump + Zoom-Out</small>
+                <h3>Golden Header Title, Moving Border &amp; Hook</h3>
+                <small>बिग बोल्ड टाइटल, चलता हुआ ग्रेडिएंट बॉर्डर और ओपनिंग हुक</small>
               </div>
             </div>
-            <label class="mini-label">Hook Animation Style
-              <select id="opt-hook-mode">
-                <option value="sky_drop" selected>🚀 Realistic Jump &amp; Zoom-Out (Sky Drop)</option>
-                <option value="zoom_punch">🎥 High-Zoom Punch Reveal</option>
-                <option value="hero_spin">🌀 Hero 360° Spin &amp; Launch</option>
-                <option value="rev_launch">⚡ Spring Rev &amp; Launch</option>
-                <option value="none">Off (Direct Start)</option>
-              </select>
-            </label>
-            <label id="hook-zoom-row" class="slider-row">
-              <span>Start Hook Zoom (Close-Up): <strong id="val-hook-zoom">16.6</strong></span>
-              <input id="opt-hook-zoom" type="range" min="14.0" max="18.0" step="0.2" value="16.6" />
-            </label>
+            <div class="row">
+              <input id="opt-header-title" type="text" placeholder="Auto: Start ➔ End (या कस्टम टाइटल लिखें)" />
+              <button id="btn-sync-header" class="btn-chip" title="Start ➔ End से ऑटो भरें">↺ Auto</button>
+            </div>
+            <div class="grid-2">
+              <label class="mini-label">Title Gradient Color
+                <select id="opt-header-grad">
+                  <option value="royal_gold" selected>✨ Royal Gold (Big Bold)</option>
+                  <option value="cyan_gold">💎 Cyan → Gold</option>
+                  <option value="sunset_fire">🔥 Sunset Gold → Pink</option>
+                  <option value="emerald_gold">🌿 Emerald → Gold</option>
+                  <option value="pure_white">⚪ Crisp White</option>
+                </select>
+              </label>
+              <label class="slider-row" style="justify-content:center;">
+                <span>Title Size: <strong id="val-header-size">15px</strong></span>
+                <input id="opt-header-size" type="range" min="11" max="24" step="1" value="15" />
+              </label>
+            </div>
+            <div class="grid-2">
+              <label class="mini-label">Moving Border Theme
+                <select id="opt-border-style">
+                  <option value="cyan_gold" selected>🔄 Moving Cyan → Gold</option>
+                  <option value="sunset">🔄 Moving Sunset Neon</option>
+                  <option value="neon_green">🔄 Moving Emerald → Cyan</option>
+                  <option value="tricolor">🔄 Moving Tricolor</option>
+                  <option value="none">Off (No Border)</option>
+                </select>
+              </label>
+              <label class="slider-row" style="justify-content:center;">
+                <span>Border Width: <strong id="val-border-w">5px</strong></span>
+                <input id="opt-border-width" type="range" min="2" max="10" step="1" value="5" />
+              </label>
+            </div>
+            <hr class="sep" />
+            <div class="grid-2">
+              <label class="mini-label">Opening Hook Mode
+                <select id="opt-hook-mode">
+                  <option value="sky_drop" selected>🚀 Jump &amp; Zoom-Out</option>
+                  <option value="zoom_punch">🎥 High-Zoom Punch</option>
+                  <option value="hero_spin">🌀 Hero 360° Spin</option>
+                  <option value="rev_launch">⚡ Spring Launch</option>
+                  <option value="none">Off (Direct Start)</option>
+                </select>
+              </label>
+              <label id="hook-zoom-row" class="slider-row" style="justify-content:center;">
+                <span>Hook Zoom: <strong id="val-hook-zoom">16.6</strong></span>
+                <input id="opt-hook-zoom" type="range" min="14.0" max="18.0" step="0.2" value="16.6" />
+              </label>
+            </div>
             <label id="hook-sec-row" class="slider-row">
               <span>Hook Duration: <strong id="val-hook-sec">1.8s</strong></span>
               <input id="opt-hook-sec" type="range" min="0.6" max="3.5" step="0.1" value="1.8" />
             </label>
-            <div class="tip-banner">
-              ✨ Video high-zoom close-up par shuru hoga, Santa/Object bounce ke saath land karega aur smoothly zoom-out hokar route par chalega.
-            </div>
           </div>
 
-          <!-- Card 3: Camera, Frame & Speed -->
+          <!-- Card 3: Camera, Smooth Road & Speed -->
           <div class="bento-card">
             <div class="card-header">
               <span class="card-icon">🎥</span>
               <div>
-                <h3>Camera, Speed &amp; Frame</h3>
-                <small>Orientation, Tilt, Zoom, Duration aur Wave Border</small>
+                <h3>Camera, Smooth Road &amp; Speed</h3>
+                <small>अल्ट्रा-स्मूथ टर्न (No Sharp Cuts), Zoom, Tilt और Duration</small>
               </div>
             </div>
             <div class="grid-2">
@@ -174,23 +287,8 @@
                 <input id="opt-car-offset" type="range" min="50" max="74" step="2" value="62" />
               </label>
             </div>
-            <div class="grid-2">
-              <label class="mini-label">Wave Border Theme
-                <select id="opt-border-style">
-                  <option value="cyan_gold" selected>Cyan → Gold Wave</option>
-                  <option value="sunset">Sunset Wave</option>
-                  <option value="neon_green">Neon Green Wave</option>
-                  <option value="tricolor">Tricolor Wave</option>
-                  <option value="none">Off (No Border)</option>
-                </select>
-              </label>
-              <label class="slider-row" style="justify-content:center;">
-                <span>Border Width: <strong id="val-border-w">5px</strong></span>
-                <input id="opt-border-width" type="range" min="2" max="10" step="1" value="5" />
-              </label>
-            </div>
             <div class="checks-2col">
-              <label class="check-row"><input id="opt-top-bar" type="checkbox" checked /><span>📍 Top Road Bar</span></label>
+              <label class="check-row"><input id="opt-top-bar" type="checkbox" checked /><span>📍 Top Road Header</span></label>
               <label class="check-row"><input id="opt-dyn-zoom" type="checkbox" checked /><span>🔍 Dynamic Zoom</span></label>
               <label class="check-row"><input id="opt-slow-start" type="checkbox" checked /><span>🐢 Slow Pickup</span></label>
               <label class="check-row"><input id="opt-turn-slow" type="checkbox" checked /><span>🛑 Turn Brake</span></label>
@@ -207,13 +305,13 @@
             </div>
           </div>
 
-          <!-- Card 4: End Finale, Happy Kids 3D & Full-Screen Confetti -->
+          <!-- Card 4: End Finale, Happy Kids 3D & Confetti -->
           <div class="bento-card card-gold">
             <div class="card-header">
               <span class="card-icon">🎉</span>
               <div>
                 <h3>End Finale, Happy Kids 3D &amp; Confetti</h3>
-                <small>Destination par Happy Kids .GLB, Finale Zoom aur Full Confetti</small>
+                <small>पहुँचने पर कॉन्फ़ेटी के बाद सांता शांत खड़ा होगा + प्रीमियम समरी</small>
               </div>
             </div>
             <div class="upload-box gold-box">
@@ -221,7 +319,7 @@
                 📤 Happy Kids .GLB / PNG अपलोड करें
                 <input id="kids-file" type="file" accept=".glb,.gltf,model/gltf-binary,model/gltf+json,image/png,image/webp,image/gif" class="hidden" />
               </label>
-              <small id="kids-file-name" class="hint">Apna <strong>mapstudio-happy_kids.glb</strong> yahan upload karein (Step 2 me drag/pin kar sakte hain).</small>
+              <small id="kids-file-name" class="hint">अपना <strong>mapstudio-happy_kids.glb</strong> यहाँ अपलोड करें।</small>
               <div id="kids-controls" class="hidden sub-controls">
                 <div class="row-between">
                   <label class="check-row"><input id="opt-show-kids" type="checkbox" checked /><span>Show Happy Kids</span></label>
@@ -242,8 +340,8 @@
                 </div>
                 <label class="mini-label">Kids Visibility
                   <select id="opt-kids-vis">
-                    <option value="near" selected>Paas aane se hi (Within 1.8 km + Finale)</option>
-                    <option value="arrival">Sirf pahunchne par (End Hold)</option>
+                    <option value="near" selected>पास आने से ही (Near + Finale)</option>
+                    <option value="arrival">केवल पहुँचने पर (End Hold)</option>
                   </select>
                 </label>
               </div>
@@ -265,10 +363,10 @@
             </div>
 
             <div class="row-between">
-              <label class="check-row"><input id="opt-summary" type="checkbox" checked /><span>🏁 Summary Card</span></label>
-              <label class="check-row"><input id="opt-end-confetti" type="checkbox" checked /><span>🎉 Full-Screen Confetti</span></label>
+              <label class="check-row"><input id="opt-summary" type="checkbox" checked /><span>🏁 Premium Summary</span></label>
+              <label class="check-row"><input id="opt-end-confetti" type="checkbox" checked /><span>🎉 End Confetti</span></label>
             </div>
-            <label class="mini-label">Confetti Celebration Theme
+            <label class="mini-label">Confetti Theme (2.8s के बाद स्मूथ स्टॉप)
               <select id="opt-confetti-theme">
                 <option value="festive_deluxe" selected>🎁 Festive Deluxe (Gifts + Flowers + Foil)</option>
                 <option value="flowers_gold">🌸 Royal Flowers &amp; Gold Foil</option>
@@ -279,7 +377,7 @@
         </div>
 
         <div class="step1-footer">
-          <button id="btn-go-step2-bottom" class="btn-primary-lg">Next: Locations, Map Preview &amp; Export →</button>
+          <button id="btn-go-step2-bottom" class="btn-primary-lg">Next: Locations, AI Stops &amp; Export →</button>
         </div>
       </div>
     </section>
@@ -289,7 +387,6 @@
     <!-- ===================================================== -->
     <section id="view-step-2" class="step2-view hidden">
       <aside class="sidebar">
-        <!-- Clean 4-Tab Bar (Zero Accordion Squishing!) -->
         <div class="tab-bar">
           <button class="tab-btn active" data-tab="route">📍 Route</button>
           <button class="tab-btn" data-tab="stops">🚩 Stops</button>
@@ -297,14 +394,13 @@
           <button class="tab-btn" data-tab="export">⬇ Export</button>
         </div>
 
-        <!-- Scrollable Active Tab Content -->
         <div class="tab-scroll">
-          <!-- TAB 1: ROUTE (Start, End, Kids Pin, Summary Text) -->
+          <!-- TAB 1: ROUTE -->
           <div id="tab-route" class="tab-pane">
             <div class="pane-card">
               <label class="label">1. Initial Location (Start)</label>
               <div class="row">
-                <input id="start-input" type="text" value="25.74944, 82.68494" placeholder="lat,lng ya jagah ka naam..." />
+                <input id="start-input" type="text" value="25.74944, 82.68494" placeholder="lat,lng या जगह का नाम..." />
                 <button id="btn-pick-start" class="btn-chip active">📍 Pick</button>
               </div>
               <input id="start-name" type="text" value="जौनपुर शाही पुल" placeholder="Start नाम..." />
@@ -317,7 +413,7 @@
             <div class="pane-card">
               <label class="label">2. Final Location (End)</label>
               <div class="row">
-                <input id="end-input" type="text" value="25.96654, 82.65333" placeholder="lat,lng ya jagah ka naam..." />
+                <input id="end-input" type="text" value="25.96654, 82.65333" placeholder="lat,lng या जगह का नाम..." />
                 <button id="btn-pick-end" class="btn-chip">📍 Pick</button>
               </div>
               <input id="end-name" type="text" value="गुजर ताल, जौनपुर" placeholder="End नाम..." />
@@ -331,57 +427,72 @@
               </label>
             </div>
 
-            <!-- Happy Kids Pin-Pointing & Quick Live Fine-Tune -->
             <div class="pane-card pane-gold">
               <div class="row-between">
                 <label class="label" style="color:#fde047;">🧒 Happy Kids Pin &amp; Finale</label>
                 <button id="btn-reset-kids-pos" class="btn-chip">↺ Reset</button>
               </div>
               <div class="row">
-                <input id="kids-coords" type="text" class="lm-coords" placeholder="Auto = End Location (ya lat, lng paste karein)" />
+                <input id="kids-coords" type="text" class="lm-coords" placeholder="Auto = End Location (या lat, lng पेस्ट करें)" />
                 <button id="btn-pick-kids" class="btn-chip">📍 Pick</button>
               </div>
-              <small class="hint">Preview me Happy Kids ko mouse se drag karke ya 📍 Pick se exact jagah set karein.</small>
+              <small class="hint">Preview में Happy Kids को ड्रैग करके या 📍 Pick से Exact जगह सेट करें।</small>
             </div>
 
             <div class="pane-card">
               <label class="label">🏁 End Summary Card Text</label>
               <input id="summary-title" type="text" value="सफर पूरा हुआ!" placeholder="Summary Title..." />
               <input id="summary-text" type="text" value="जौनपुर शाही पुल से गुजर ताल तक की यात्रा" placeholder="Summary Subtitle..." />
-              <small class="hint">Foreign countries ke liye yahan English text likh sakte hain.</small>
             </div>
           </div>
 
-          <!-- TAB 2: STOPS (Exact Coordinates + Map Pick + KM) -->
+          <!-- TAB 2: AI STOPS AUTOMATION + PER-STOP 3D GLB PROPS -->
           <div id="tab-stops" class="tab-pane hidden">
+            <!-- AI Chat Automation Box -->
+            <div class="pane-card pane-cyan">
+              <div class="row-between">
+                <label class="label" style="color:var(--accent);">🤖 AI Stop Assistant (Gemini)</label>
+                <button id="btn-open-key-step1" class="btn-chip">🔑 API Key</button>
+              </div>
+              <textarea id="ai-stop-prompt" rows="2" placeholder="बोलें या लिखें: जैसे 'रास्ते में 4 खास स्टॉप्स पीले बोर्ड के साथ जोड़ो' या 'Add 3 famous stops in English'"></textarea>
+              <div class="grid-2">
+                <select id="ai-stop-color" title="डिफ़ॉल्ट बोर्ड कलर">
+                  <option value="yellow" selected>Board: Yellow</option>
+                  <option value="green">Board: Green</option>
+                  <option value="blue">Board: Blue</option>
+                  <option value="red">Board: Red</option>
+                  <option value="pill">Board: Dark Pill</option>
+                </select>
+                <button id="btn-ai-gen-stops" class="btn-ai">✨ AI से Stops बनाएँ</button>
+              </div>
+              <small id="ai-stop-status" class="hint">पहले Route बनाएँ, फिर AI से 1 क्लिक में सारे स्टॉप्स सेट करवाएँ!</small>
+            </div>
+
             <div class="pane-card pane-green">
               <div class="row-between">
-                <div>
-                  <label class="label">🚩 Route Stops</label>
-                  <small class="hint" style="display:block;">Coords paste karein ya 📍 Pick se map par chunein.</small>
-                </div>
-                <button id="btn-add-stop" class="btn-chip active">+ स्टॉप</button>
+                <label class="label">🚩 Stops List (+ 3D .GLB Props)</label>
+                <button id="btn-add-stop" class="btn-chip active">+ मैनुअल स्टॉप</button>
               </div>
               <div id="stops-list" class="clips-list"></div>
             </div>
           </div>
 
-          <!-- TAB 3: NEARBY PLACES (Exact Pin, Double-Click, Auto, Style) -->
+          <!-- TAB 3: NEARBY PLACES + 3D GLB PROPS (FIRECRACKERS, ETC.) -->
           <div id="tab-places" class="tab-pane hidden">
             <div class="pane-card pane-purple">
               <div class="row-between">
                 <label class="check-row">
                   <input id="opt-show-landmarks" type="checkbox" checked />
-                  <span>मैप पर नाम दिखाएँ</span>
+                  <span>मैप पर जगहें / 3D Props दिखाएँ</span>
                 </label>
                 <div class="row" style="gap:4px;">
                   <button id="btn-auto-landmarks" class="btn-chip" title="रूट के आस-पास की जगहें लाएँ">✨ Auto</button>
-                  <button id="btn-add-landmark" class="btn-chip active">+ जगह</button>
+                  <button id="btn-add-landmark" class="btn-chip active">+ जगह/Prop</button>
                 </div>
               </div>
               <label class="check-row">
                 <input id="opt-dblclick-pin" type="checkbox" checked />
-                <span>🎯 Map par Double-Click = Exact Pin jodein</span>
+                <span>🎯 Map पर Double-Click = Exact Pin जोड़ें</span>
               </label>
 
               <div class="grid-2">
@@ -425,11 +536,12 @@
                   <input id="opt-lm-radius" type="range" min="0.5" max="6.0" step="0.5" value="2.5" />
                 </label>
               </div>
+              <small class="hint">टिप: किसी भी जगह का नाम खाली छोड़कर उसमें <strong>🧊 .GLB (जैसे पटाखे / Firecrackers)</strong> अपलोड कर सकते हैं!</small>
             </div>
             <div id="landmarks-list" class="clips-list"></div>
           </div>
 
-          <!-- TAB 4: IN-VIDEO CLIPS & DIRECT MP4 EXPORT -->
+          <!-- TAB 4: EXPORT & IN-VIDEO CLIPS -->
           <div id="tab-export" class="tab-pane hidden">
             <div class="pane-card pane-cyan">
               <label class="label">⬇ Direct MP4 Export (WebCodecs H.264)</label>
@@ -449,7 +561,7 @@
                 <button id="btn-export" class="btn-export" style="flex:1;" disabled>⬇ Export MP4</button>
                 <button id="btn-stop-export" class="btn-stop hidden">⛔ Stop</button>
               </div>
-              <small id="exp-status" class="hint">Seedhe <strong>.mp4</strong> file download hogi.</small>
+              <small id="exp-status" class="hint">सीधे <strong>.mp4</strong> फ़ाइल डाउनलोड होगी।</small>
             </div>
 
             <div class="pane-card">
@@ -462,7 +574,6 @@
           </div>
         </div>
 
-        <!-- Always-Visible Pinned Playback Footer -->
         <div class="playback-dock">
           <button id="btn-build" class="btn-primary">🚗 Route बनाएँ &amp; Play करें</button>
           <div class="row">
@@ -477,7 +588,6 @@
         </div>
       </aside>
 
-      <!-- Right Live Preview Stage -->
       <main class="stage">
         <div id="video-frame" class="video-frame vertical">
           <div id="map"></div>
