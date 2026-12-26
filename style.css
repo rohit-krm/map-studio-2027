@@ -500,3 +500,40 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
   padding: 3px 5px;
   font-size: 10.5px;
 }
+
+
+.seg-3 {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;
+  background: var(--input); padding: 3px; border-radius: 8px; border: 1px solid var(--border);
+  margin-top: 3px;
+}
+.cam-ai-bar {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.cam-ai-bar input {
+  flex: 1;
+  padding: 5px 8px;
+  font-size: 11px;
+  background: #0a101d;
+  border-color: rgba(250, 204, 21, 0.35);
+}
+.cam-block {
+  cursor: grab;
+  user-select: none;
+  padding: 0 9px;
+}
+.cam-block:active { cursor: grabbing; }
+.cam-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  cursor: ew-resize;
+  background: rgba(255, 255, 255, 0.14);
+  transition: background 0.15s ease;
+}
+.cam-handle:hover { background: rgba(255, 255, 255, 0.55); }
+.cam-handle-l { left: 0; border-radius: 5px 0 0 5px; }
+.cam-handle-r { right: 0; border-radius: 0 5px 5px 0; }

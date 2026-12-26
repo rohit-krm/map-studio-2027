@@ -26,7 +26,12 @@ import { createCameraDirector } from './cameraDirector.js';
     showFlag: true,
     flagCountry: 'IN',         // 'IN'|'US'|'GB'|'CA'|'AU'|'FR'|'DE'|'JP'|'custom'
     flagSize: 1.0,
+    flagPos: 'tl',             // 'tl'|'tr'|'bl'|'custom'
+    flagXPct: 12,
+    flagYPct: 20,
     flagCustom: null,          // { type:'glb'|'image', scene, root, mixer, img, clockPrev }
+    routeMode: 'road',         // 'road'|'train'|'flight'
+    trainCoaches: 6,
 
     // Gemini AI Local Config
     geminiKey: localStorage.getItem('mapstudio_gemini_key') || '',
@@ -152,6 +157,7 @@ import { createCameraDirector } from './cameraDirector.js';
   let lastStartPinRect = null;
   let lastEndPinRect = null;
   let lastKidsRect = null;
+  let lastFlagRect = null;
   let dragTarget = null;
   let dragOffsetX = 0;
   let dragOffsetY = 0;
@@ -648,6 +654,10 @@ import { createCameraDirector } from './cameraDirector.js';
           }
         }
       }
+      if (typeof camDirector !== 'undefined' && camDirector.state.enabled) {
+        const approxSec = getHookDurationSec() + u * state.durationSec;
+        spd *= camDirector.getSpeedMultiplierAt(approxSec);
+      }
       weights[i] = Math.max(0.03, spd);
     }
 
@@ -753,13 +763,17 @@ import { createCameraDirector } from './cameraDirector.js';
     }
     const radiusM = totalKm > 60 ? 1200 : 750;
     const aroundPoly = polyPairs.join(',');
-    const query = `[out:json][timeout:16];(
-      node["place"~"^(city|town|village|hamlet|suburb|neighbourhood|locality)$"]["name"](around:${radiusM},${aroundPoly});
-      node["amenity"~"^(marketplace|bus_station|college|university|hospital)$"]["name"](around:${Math.min(500, radiusM)},${aroundPoly});
-      node["railway"~"^(station|halt)$"]["name"](around:${Math.min(600, radiusM)},${aroundPoly});
-      node["tourism"~"^(attraction|viewpoint|museum|monument)$"]["name"](around:${Math.min(600, radiusM)},${aroundPoly});
-      node["historic"]["name"](around:${Math.min(500, radiusM)},${aroundPoly});
-    );out body 120;`;
+    const query = state.routeMode === 'train'
+      ? `[out:json][timeout:16];(
+          node["railway"~"^(station|halt)$"]["name"](around:${Math.max(2500, radiusM * 2.5)},${aroundPoly});
+          node["place"~"^(city|town)$"]["name"](around:${Math.max(2000, radiusM * 2)},${aroundPoly});
+        );out body 120;`
+      : `[out:json][timeout:16];(
+          node["place"~"^(city|town|suburb|village)$"]["name"](around:${radiusM},${aroundPoly});
+          node["amenity"~"^(marketplace|bus_station)$"]["name"](around:${Math.min(550, radiusM)},${aroundPoly});
+          node["railway"~"^(station)$"]["name"](around:${Math.min(650, radiusM)},${aroundPoly});
+          node["tourism"~"^(attraction|monument)$"]["name"](around:${Math.min(550, radiusM)},${aroundPoly});
+        );out body 120;`;
 
     const endpoints = [
       'https://overpass-api.de/api/interpreter',
@@ -808,14 +822,26 @@ import { createCameraDirector } from './cameraDirector.js';
       const perpKm = haversineKm(lat, lng, snapped.lat, snapped.lng);
       if (perpKm > (totalKm > 60 ? 2.0 : 1.15)) continue;
 
-      const pType = tags.place || tags.amenity || tags.railway || tags.tourism || tags.historic || 'landmark';
+      const pType = tags.railway || tags.place || tags.amenity || tags.tourism || 'landmark';
+      let rank = 30;
+      if (tags.railway === 'station') rank = 95;
+      else if (tags.railway === 'halt') rank = 72;
+      else if (tags.place === 'city') rank = 100;
+      else if (tags.place === 'town') rank = 88;
+      else if (tags.amenity === 'marketplace' || tags.amenity === 'bus_station') rank = 82;
+      else if (tags.place === 'suburb') rank = 68;
+      else if (tags.place === 'village') rank = 48;
+      if (tags.wikidata || tags.wikipedia) rank += 22;
+      if (tags.population) rank += 16;
+
       const key = baseName.toLowerCase();
       const existing = byName.get(key);
-      if (!existing || perpKm < existing.perpKm) {
+      if (!existing || rank > existing.rank || (rank === existing.rank && perpKm < existing.perpKm)) {
         byName.set(key, {
           name: baseName,
           name_hi: nameHi || null,
           type: pType,
+          rank,
           km: Number(km.toFixed(2)),
           lat: snapped.lat,
           lng: snapped.lng,
@@ -892,6 +918,7 @@ import { createCameraDirector } from './cameraDirector.js';
         name: p.name,
         ...(p.name_hi ? { name_hi: p.name_hi } : {}),
         type: p.type,
+        popularity: p.rank || 50,
         km: p.km
       }));
 
@@ -918,7 +945,7 @@ Return ONLY a valid JSON array (no markdown fences) selecting stops ONLY from VE
 STRICT RULES:
 1. Every item MUST have a valid "source_id" from VERIFIED_ON_ROUTE_PLACES.
 2. NEVER invent, guess, or add any place that is not in VERIFIED_ON_ROUTE_PLACES.
-3. Space the selected stops nicely along the route (preferring towns, bazaars, marketplaces, villages, landmarks over tiny hamlets).
+3. ALWAYS pick high-popularity, locally famous towns, bazaars, chaurahas, or railway stations (high 'popularity' score) that daily commuters actually know. NEVER pick random schools, colleges, or obscure tiny settlements. Space stops evenly.
 4. action must be "pass", "slow", or "halt".`;
 
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -1280,6 +1307,71 @@ STRICT RULES:
     renderLandmarksList();
   }
 
+  function buildFlightArcCoords(start, end) {
+    const N = 120;
+    const coords = [];
+    const dLat = end.lat - start.lat;
+    const dLng = end.lng - start.lng;
+    const dist = Math.hypot(dLat, dLng) || 0.01;
+    // Gentle perpendicular curve for aesthetic flight arc
+    const perpLng = -dLat / dist;
+    const perpLat = dLng / dist;
+    const arcAmp = Math.min(dist * 0.14, 4.5);
+    for (let i = 0; i <= N; i++) {
+      const t = i / N;
+      const arch = Math.sin(t * Math.PI) * arcAmp;
+      coords.push([
+        start.lng + dLng * t + perpLng * arch,
+        start.lat + dLat * t + perpLat * arch
+      ]);
+    }
+    return coords;
+  }
+
+  function applyRouteLayerStyle() {
+    if (!map || !map.getLayer('route-shoulder')) return;
+    if (state.routeMode === 'train') {
+      // Realistic Railway Track (Patri): gravel ballast + sleepers + steel rail + glowing progress
+      map.setPaintProperty('route-shoulder', 'line-color', '#475569');
+      map.setPaintProperty('route-shoulder', 'line-width', 14);
+      map.setPaintProperty('route-shoulder', 'line-opacity', 0.88);
+      map.setPaintProperty('route-asphalt', 'line-color', '#cbd5e1');
+      map.setPaintProperty('route-asphalt', 'line-width', 10);
+      map.setPaintProperty('route-asphalt', 'line-dasharray', [0.45, 0.9]);
+      map.setPaintProperty('route-dash', 'line-color', '#0f172a');
+      map.setPaintProperty('route-dash', 'line-width', 3.2);
+      map.setPaintProperty('route-dash', 'line-dasharray', [1, 0]);
+      map.setPaintProperty('route-done-line', 'line-color', '#facc15');
+      map.setPaintProperty('route-done-line', 'line-width', 4.5);
+    } else if (state.routeMode === 'flight') {
+      // Sky Flight Path: soft shadow + glowing dashed cyan airway
+      map.setPaintProperty('route-shoulder', 'line-color', '#0ea5e9');
+      map.setPaintProperty('route-shoulder', 'line-width', 8);
+      map.setPaintProperty('route-shoulder', 'line-opacity', 0.22);
+      map.setPaintProperty('route-asphalt', 'line-color', '#38bdf8');
+      map.setPaintProperty('route-asphalt', 'line-width', 3.2);
+      map.setPaintProperty('route-asphalt', 'line-dasharray', [3, 3]);
+      map.setPaintProperty('route-dash', 'line-color', '#ffffff');
+      map.setPaintProperty('route-dash', 'line-width', 1.2);
+      map.setPaintProperty('route-dash', 'line-dasharray', [2, 4]);
+      map.setPaintProperty('route-done-line', 'line-color', '#00e5ff');
+      map.setPaintProperty('route-done-line', 'line-width', 4.2);
+    } else {
+      // Classic Highway Asphalt
+      map.setPaintProperty('route-shoulder', 'line-color', '#f8fafc');
+      map.setPaintProperty('route-shoulder', 'line-width', 13);
+      map.setPaintProperty('route-shoulder', 'line-opacity', 0.9);
+      map.setPaintProperty('route-asphalt', 'line-color', '#1e293b');
+      map.setPaintProperty('route-asphalt', 'line-width', 9.5);
+      map.setPaintProperty('route-asphalt', 'line-dasharray', [1, 0]);
+      map.setPaintProperty('route-dash', 'line-color', '#f8fafc');
+      map.setPaintProperty('route-dash', 'line-width', 1.8);
+      map.setPaintProperty('route-dash', 'line-dasharray', [2.5, 2.5]);
+      map.setPaintProperty('route-done-line', 'line-color', '#22c55e');
+      map.setPaintProperty('route-done-line', 'line-width', 6);
+    }
+  }
+
   function addRouteLayers() {
     if (!state.routeTable || !map) return;
     if (map.getSource('route-full')) {
@@ -1288,6 +1380,7 @@ STRICT RULES:
         geometry: { type: 'LineString', coordinates: state.routeTable.coords },
         properties: {}
       });
+      applyRouteLayerStyle();
       return;
     }
     map.addSource('route-full', {
@@ -1318,6 +1411,7 @@ STRICT RULES:
       layout: { 'line-join': 'round', 'line-cap': 'round' },
       paint: { 'line-color': '#22c55e', 'line-width': 6, 'line-opacity': 0.72 }
     });
+    applyRouteLayerStyle();
   }
 
   // ---- UPGRADED: Nearby Places List with Optional Name + Per-Place .GLB Prop & Trigger ----
@@ -1790,6 +1884,17 @@ STRICT RULES:
         base.scaleY = 1 - 0.12 * (1 - snap) + Math.sin(q * Math.PI) * 0.14;
         base.ringProg = q;
       }
+    } else if (state.hookMode === 'double_circle') {
+      // 2 full 360° circular orbit loops around start spot before launching onto the route!
+      base.tiltAdd = (1 - zEase) * 10;
+      const theta = t * Math.PI * 4; // 2 complete rounds
+      const radiusFade = t < 0.82 ? 1.0 : Math.max(0, (1 - t) / 0.18);
+      const rPx = 36 * radiusFade;
+      base.offX = Math.cos(theta) * rPx;
+      base.offY = Math.sin(theta) * rPx * 0.68;
+      base.extraRot = theta + Math.PI / 2;
+      base.ringProg = (t * 2) % 1;
+      base.sparksProg = t;
     }
     return base;
   }
@@ -2031,16 +2136,32 @@ STRICT RULES:
   }
 
   // ---- NEW: Top-Left Country Flag Overlay (Built-in Waving Flag OR Custom 3D .GLB Flag) ----
-  function drawCountryFlagOverlay(c, topBarBottomY, sec) {
+  function drawCountryFlagOverlay(c, w, h, topBarBottomY, sec) {
+    lastFlagRect = null;
     if (!state.showFlag) return;
-    const x = 14;
-    const y = (topBarBottomY || 12) + 10;
     const sc = state.flagSize || 1.0;
+    const boxW = Math.round(54 * sc);
+    const boxH = Math.round(46 * sc);
+
+    let x = 14;
+    let y = (topBarBottomY || 12) + 10;
+    if (state.flagPos === 'tr') {
+      x = Math.max(14, w - boxW - 14);
+      y = (topBarBottomY || 12) + 10;
+    } else if (state.flagPos === 'bl') {
+      x = 14;
+      y = Math.max(70, h - boxH - 22);
+    } else if (state.flagPos === 'custom') {
+      x = Math.max(8, Math.min(w - boxW - 8, Math.round(w * (state.flagXPct / 100) - boxW / 2)));
+      y = Math.max(10, Math.min(h - boxH - 10, Math.round(h * (state.flagYPct / 100) - boxH / 2)));
+    }
+
+    lastFlagRect = { cx: x - 4, cy: y - 4, cw: boxW + 8, ch: boxH + 8 };
 
     if (state.flagCountry === 'custom' && state.flagCustom) {
-      const sz = Math.round(58 * sc);
+      const sz = Math.round(62 * sc);
       if (state.flagCustom.type === 'glb') {
-        const snap = renderSharedPropGlb(state.flagCustom, sec, 26, Math.sin(sec * 1.4) * 0.25);
+        const snap = renderSharedPropGlb(state.flagCustom, sec, 24, Math.sin(sec * 1.6) * 0.28);
         if (snap) c.drawImage(snap, x - 4, y - 4, sz, sz);
       } else if (state.flagCustom.img) {
         const im = state.flagCustom.img;
@@ -2671,6 +2792,102 @@ STRICT RULES:
     }
   }
 
+  function drawTrainCoach(c, isEngine, braking) {
+    // Sleek Express / Vande Bharat style carriage
+    c.fillStyle = 'rgba(0,0,0,0.45)';
+    c.beginPath(); c.roundRect(-9.5, -18, 19, 36, 4); c.fill();
+    c.fillStyle = isEngine ? '#e2e8f0' : '#f8fafc';
+    c.strokeStyle = '#1e293b';
+    c.lineWidth = 1.2;
+    c.beginPath(); c.roundRect(-8.5, -19, 17, 38, isEngine ? 7 : 3); c.fill(); c.stroke();
+    // Blue & Saffron Express Stripes
+    c.fillStyle = '#0284c7';
+    c.fillRect(-7.5, -15, 2.4, 30);
+    c.fillRect(5.1, -15, 2.4, 30);
+    c.fillStyle = '#f97316';
+    c.fillRect(-4.5, -15, 9, 30);
+    // Roof AC vents
+    c.fillStyle = '#cbd5e1';
+    c.beginPath(); c.roundRect(-3.5, -10, 7, 20, 2); c.fill();
+    if (isEngine) {
+      // Aerodynamic front windshield + bright headlight
+      c.fillStyle = '#0f172a';
+      c.beginPath(); c.roundRect(-6.5, -18, 13, 6.5, 3); c.fill();
+      c.fillStyle = '#fef08a';
+      c.beginPath(); c.arc(0, -18.5, 2.6, 0, Math.PI * 2); c.fill();
+    } else if (braking) {
+      c.fillStyle = '#ef4444';
+      c.fillRect(-5, 18, 10, 2);
+    }
+  }
+
+  function drawFlightIcon(c, banking, altFrac) {
+    const shOff = 10 + altFrac * 26;
+    // Soft ground shadow offset by altitude
+    c.save();
+    c.translate(shOff, shOff * 0.85);
+    c.fillStyle = `rgba(0,0,0,${0.32 - altFrac * 0.14})`;
+    c.beginPath();
+    c.moveTo(0, -24); c.lineTo(4, -6); c.lineTo(25, 4); c.lineTo(25, 9);
+    c.lineTo(4, 5); c.lineTo(3, 18); c.lineTo(11, 23); c.lineTo(11, 26);
+    c.lineTo(0, 23); c.lineTo(-11, 26); c.lineTo(-11, 23); c.lineTo(-3, 18);
+    c.lineTo(-4, 5); c.lineTo(-25, 9); c.lineTo(-25, 4); c.lineTo(-4, -6);
+    c.closePath(); c.fill();
+    c.restore();
+
+    // Subtle banking scale on turns
+    const bankScaleX = 1 - Math.min(0.22, Math.abs(banking) * 0.35);
+    c.scale(bankScaleX, 1);
+
+    // Swept Wings & Tail
+    c.fillStyle = '#e2e8f0';
+    c.strokeStyle = '#334155';
+    c.lineWidth = 1.1;
+    c.beginPath();
+    c.moveTo(0, -25); c.lineTo(4.2, -7); c.lineTo(26, 4); c.lineTo(26, 9.5);
+    c.lineTo(4.2, 5.5); c.lineTo(3.2, 18); c.lineTo(11.5, 23); c.lineTo(11.5, 26.5);
+    c.lineTo(0, 23.5); c.lineTo(-11.5, 26.5); c.lineTo(-11.5, 23); c.lineTo(-3.2, 18);
+    c.lineTo(-4.2, 5.5); c.lineTo(-26, 9.5); c.lineTo(-26, 4); c.lineTo(-4.2, -7);
+    c.closePath(); c.fill(); c.stroke();
+
+    // Fuselage highlight + cockpit glass
+    c.fillStyle = '#ffffff';
+    c.beginPath(); c.ellipse(0, -1, 3.6, 23, 0, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#0ea5e9';
+    c.beginPath(); c.arc(0, -15, 2.3, Math.PI, 0); c.fill();
+    // Wingtip nav lights (red left, green right)
+    c.fillStyle = '#ef4444'; c.beginPath(); c.arc(-25.5, 6.5, 1.8, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#22c55e'; c.beginPath(); c.arc(25.5, 6.5, 1.8, 0, Math.PI * 2); c.fill();
+  }
+
+  function drawTrainArticulated(c, curKm, scale, braking) {
+    const tbl = state.routeTable;
+    if (!tbl) return;
+    const count = Math.max(1, Math.min(12, state.trainCoaches || 6));
+    const s = scale * state.carSize;
+    // Dynamic spacing along route based on current zoom so coaches connect tightly!
+    const metersPerPx = (156543.03 * Math.cos(toRad(state.start.lat))) / Math.pow(2, smoothZoom);
+    const gapKm = Math.max(0.015, (38 * s * metersPerPx) / 1000);
+
+    // Draw trailing coaches from tail to engine
+    for (let i = count; i >= 1; i--) {
+      const cKm = Math.max(0, curKm - i * gapKm);
+      const p1 = sampleAt(tbl, cKm);
+      const p2 = sampleAt(tbl, Math.min(tbl.totalKm, cKm + 0.03));
+      const pt1 = map.project([p1.lng, p1.lat]);
+      const pt2 = map.project([p2.lng, p2.lat]);
+      const ang = Math.hypot(pt2.x - pt1.x, pt2.y - pt1.y) > 0.001
+        ? Math.atan2(pt2.y - pt1.y, pt2.x - pt1.x) + Math.PI / 2
+        : smoothAngle;
+      c.save();
+      c.translate(pt1.x, pt1.y);
+      c.rotate(ang);
+      c.scale(s * 0.92, s * 0.92);
+      drawTrainCoach(c, false, braking && i === count);
+      c.restore();
+    }
+  }
+
   function drawCycleIcon(c, phase, isMoving) {
     const pedal = isMoving ? Math.sin(phase * 3.0) * 3 : 0;
     c.fillStyle = 'rgba(0,0,0,0.38)'; c.beginPath(); c.ellipse(0, 2, 7, 16, 0, 0, Math.PI * 2); c.fill();
@@ -2730,6 +2947,14 @@ STRICT RULES:
       return;
     }
 
+    if (state.vehicle === 'train') { drawTrainCoach(c, true, braking); c.restore(); return; }
+    if (state.vehicle === 'flight') {
+      const altFrac = Math.sin(Math.min(1, Math.max(0, (elapsedSec - getHookDurationSec()) / Math.max(1, state.durationSec))) * Math.PI);
+      const climbScale = 0.85 + altFrac * 0.42;
+      c.scale(climbScale, climbScale);
+      drawFlightIcon(c, wheelSteer * 2.2, altFrac);
+      c.restore(); return;
+    }
     if (state.vehicle === 'santa') { drawSantaIcon(c, animPhase, isMoving); c.restore(); return; }
     if (state.vehicle === 'runner') { drawRunnerIcon(c, animPhase, isMoving); c.restore(); return; }
     if (state.vehicle === 'bus') { drawBusIcon(c, braking); c.restore(); return; }
@@ -2813,6 +3038,9 @@ STRICT RULES:
       const vehScale = 1.0 + endEase * (state.endSantaScale - 1.0);
 
       drawHappyKids(c, w, h, curKm, totalKm, isEndHold, endHoldFrac, curSec);
+      if (state.routeMode === 'train' || state.vehicle === 'train') {
+        drawTrainArticulated(c, curKm, vehScale, braking);
+      }
       drawVehicleSprite(c, carX, carY, ang, vehScale, braking, curSec, hookFx, spdFactor, isStopped);
 
       const sPt = map.project([state.start.lng, state.start.lat]);
@@ -2910,7 +3138,7 @@ STRICT RULES:
 
     drawCompass(c, w, h);
     const topBottomY = drawTopDistanceBar(c, w, curKm, totalKm, driveFrac);
-    drawCountryFlagOverlay(c, topBottomY, curSec);
+    drawCountryFlagOverlay(c, w, h, topBottomY, curSec);
     drawEndSummaryCard(c, w, h, endHoldFrac, totalKm);
 
     if (!exporting && (lastClipRect || lastSummaryRect || lastKidsRect)) {
@@ -3117,6 +3345,14 @@ STRICT RULES:
       dragOffsetY = my - state.end.offY;
       e.stopPropagation(); e.preventDefault(); return;
     }
+    if (hitTest(lastFlagRect, mx, my)) {
+      dragTarget = 'flag';
+      state.flagPos = 'custom';
+      const fp = $('opt-flag-pos'); if (fp) fp.value = 'custom';
+      dragOffsetX = mx - (lastFlagRect.cx + lastFlagRect.cw / 2);
+      dragOffsetY = my - (lastFlagRect.cy + lastFlagRect.ch / 2);
+      e.stopPropagation(); e.preventDefault(); return;
+    }
     if (hitTest(lastStartPinRect, mx, my)) {
       dragTarget = 'startPin';
       dragOffsetX = mx - state.start.offX;
@@ -3142,6 +3378,9 @@ STRICT RULES:
     } else if (dragTarget === 'endPin') {
       state.end.offX = Math.max(-140, Math.min(140, mx - dragOffsetX));
       state.end.offY = Math.max(-140, Math.min(140, my - dragOffsetY));
+    } else if (dragTarget === 'flag') {
+      state.flagXPct = Math.max(6, Math.min(94, ((mx - dragOffsetX) / rect.width) * 100));
+      state.flagYPct = Math.max(8, Math.min(92, ((my - dragOffsetY) / rect.height) * 100));
     } else if (dragTarget === 'startPin') {
       state.start.offX = Math.max(-140, Math.min(140, mx - dragOffsetX));
       state.start.offY = Math.max(-140, Math.min(140, my - dragOffsetY));
@@ -3167,11 +3406,17 @@ STRICT RULES:
     if (eGeo) { state.end.lat = eGeo.lat; state.end.lng = eGeo.lng; endMarker.setLngLat([eGeo.lng, eGeo.lat]); }
 
     try {
-      const url = `https://router.project-osrm.org/route/v1/driving/${state.start.lng},${state.start.lat};${state.end.lng},${state.end.lat}?overview=full&geometries=geojson`;
-      const res = await fetch(url);
-      const data = await res.json();
-      if (!data.routes?.length) throw new Error('No route');
-      const tbl = buildTable(data.routes[0].geometry.coordinates);
+      let rawCoords;
+      if (state.routeMode === 'flight') {
+        rawCoords = buildFlightArcCoords(state.start, state.end);
+      } else {
+        const url = `https://router.project-osrm.org/route/v1/driving/${state.start.lng},${state.start.lat};${state.end.lng},${state.end.lat}?overview=full&geometries=geojson`;
+        const res = await fetch(url);
+        const data = await res.json();
+        if (!data.routes?.length) throw new Error('No route');
+        rawCoords = data.routes[0].geometry.coordinates;
+      }
+      const tbl = buildTable(rawCoords);
 
       state.stops.forEach((st) => {
         if (Number.isFinite(st.lat) && Number.isFinite(st.lng)) {
@@ -3692,9 +3937,50 @@ STRICT RULES:
     renderAtSec(elapsedSec, true, 0.033);
   });
 
+  function setRouteMode(mode) {
+    state.routeMode = mode;
+    $('mode-road').classList.toggle('active', mode === 'road');
+    $('mode-train').classList.toggle('active', mode === 'train');
+    $('mode-flight').classList.toggle('active', mode === 'flight');
+    $('train-coach-box').classList.toggle('hidden', mode !== 'train');
+
+    // Auto-switch vehicle icon unless user is using custom .GLB
+    if (state.vehicle !== 'custom') {
+      const targetVeh = mode === 'train' ? 'train' : (mode === 'flight' ? 'flight' : 'car');
+      state.vehicle = targetVeh;
+      document.querySelectorAll('.veh-btn').forEach((b) => {
+        b.classList.toggle('active', b.dataset.veh === targetVeh);
+      });
+    }
+    applyRouteLayerStyle();
+    if (state.routeTable && !playing && state.activeStep === 2) renderAtSec(elapsedSec, true, 0.033);
+  }
+
+  $('mode-road').addEventListener('click', () => setRouteMode('road'));
+  $('mode-train').addEventListener('click', () => setRouteMode('train'));
+  $('mode-flight').addEventListener('click', () => setRouteMode('flight'));
+
+  $('opt-train-coaches').addEventListener('input', (e) => {
+    state.trainCoaches = Number(e.target.value);
+    $('val-train-coaches').textContent = String(state.trainCoaches);
+    if (state.routeTable && !playing && state.activeStep === 2) renderAtSec(elapsedSec, true, 0.033);
+  });
+
+  $('opt-flag-pos').addEventListener('change', (e) => {
+    state.flagPos = e.target.value;
+    if (state.routeTable && !playing && state.activeStep === 2) renderAtSec(elapsedSec, true, 0.033);
+  });
+
   const camDirector = createCameraDirector({
     getTotalSec: () => getTotalTimelineSec(),
     getCurSec: () => elapsedSec,
+    getRouteMeta: () => {
+      const totalKm = state.routeTable ? state.routeTable.totalKm : 25;
+      const turnPcts = (state.routeTable?.turns || []).slice(0, 6).map((t) => `${Math.round((t.km / totalKm) * 100)}%`);
+      const stopPcts = state.stops.map((s) => `${s.name} (${Math.round((s.km / totalKm) * 100)}%)`);
+      return { totalKm, mode: state.routeMode, turnPcts, stopPcts };
+    },
+    getAiConfig: () => ({ apiKey: state.geminiKey, model: state.geminiModel }),
     onSeek: (sec) => {
       if (!state.routeTable) return;
       elapsedSec = Math.max(0, Math.min(getTotalTimelineSec(), sec));
@@ -3702,7 +3988,11 @@ STRICT RULES:
     },
     onChange: () => {
       if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
-    }
+    },
+    onSpeedChange: () => {
+      refreshSpeedProfile();
+    },
+    onToast: (msg) => toast(msg, 3400)
   });
   camDirector.bindEvents();
 

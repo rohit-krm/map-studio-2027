@@ -104,8 +104,16 @@
                   <span>Flag Size: <strong id="val-flag-size">1.0x</strong></span>
                   <input id="opt-flag-size" type="range" min="0.6" max="2.2" step="0.1" value="1.0" />
                 </label>
-                <small id="flag-file-name" class="hint">Built-in Waving Flag ON (या अपनी .GLB फ्लैग अपलोड करें)</small>
+                <label class="mini-label">Flag Position (या Preview में Drag करें)
+                  <select id="opt-flag-pos">
+                    <option value="tl" selected>↖ Top-Left (Header के नीचे)</option>
+                    <option value="tr">↗ Top-Right</option>
+                    <option value="bl">↙ Bottom-Left</option>
+                    <option value="custom">✋ Custom Drag</option>
+                  </select>
+                </label>
               </div>
+              <small id="flag-file-name" class="hint">Built-in Waving Flag ON — या अपनी 3D <strong>.GLB</strong> फ्लैग अपलोड करें (प्रिव्यू में ड्रैग भी कर सकते हैं)।</small>
             </div>
 
             <div class="sub-col ai-col">
@@ -142,12 +150,26 @@
                 <small>गाड़ी की स्पीड के हिसाब से एनिमेशन + रुकने पर ऑटो-स्टॉप</small>
               </div>
             </div>
+            <label class="mini-label">Journey Mode (Road / Train / Flight)
+              <div class="seg-3">
+                <button id="mode-road" type="button" class="seg-btn active">🚗 Road</button>
+                <button id="mode-train" type="button" class="seg-btn">🚆 Train (Patri)</button>
+                <button id="mode-flight" type="button" class="seg-btn">✈️ Flight</button>
+              </div>
+            </label>
+            <div id="train-coach-box" class="hidden" style="background:rgba(250,204,21,0.08); border:1px solid rgba(250,204,21,0.3); border-radius:8px; padding:7px;">
+              <label class="slider-row">
+                <span>🚆 Train Coaches (डब्बे): <strong id="val-train-coaches">6</strong></span>
+                <input id="opt-train-coaches" type="range" min="1" max="12" step="1" value="6" />
+              </label>
+              <small class="hint">इंजन + डब्बे पटरी के मोड़ के साथ मुड़ेंगे। AI Stops में ट्रेन नंबर/नाम लिखें!</small>
+            </div>
             <div class="veh-grid">
               <button class="veh-btn active" data-veh="car">🚗 SUV</button>
+              <button class="veh-btn" data-veh="train">🚆 Train</button>
+              <button class="veh-btn" data-veh="flight">✈️ Flight</button>
               <button class="veh-btn" data-veh="santa">🎅 Santa</button>
-              <button class="veh-btn" data-veh="runner">🏃 Runner</button>
               <button class="veh-btn" data-veh="bus">🚌 Bus</button>
-              <button class="veh-btn" data-veh="cycle">🚴 Cycle</button>
               <button class="veh-btn" data-veh="custom">🧊 .GLB / Custom</button>
             </div>
             <div id="custom-veh-box" class="upload-box hidden">
@@ -225,6 +247,7 @@
               <label class="mini-label">Opening Hook Mode
                 <select id="opt-hook-mode">
                   <option value="sky_drop" selected>🚀 Jump &amp; Zoom-Out</option>
+                  <option value="double_circle">🌀 Double Circle (2-Round Hook)</option>
                   <option value="zoom_punch">🎥 High-Zoom Punch</option>
                   <option value="hero_spin">🌀 Hero 360° Spin</option>
                   <option value="rev_launch">⚡ Spring Launch</option>
@@ -454,7 +477,7 @@
                 <label class="label" style="color:var(--accent);">🤖 AI Stop Assistant (Gemini)</label>
                 <button id="btn-open-key-step1" class="btn-chip">🔑 API Key</button>
               </div>
-              <textarea id="ai-stop-prompt" rows="2" placeholder="बोलें या लिखें: जैसे 'रास्ते में 4 खास स्टॉप्स पीले बोर्ड के साथ जोड़ो' या 'Add 3 famous stops in English'"></textarea>
+              <textarea id="ai-stop-prompt" rows="2" placeholder="लिखें: '4 मशहूर बाज़ार/स्टॉप जोड़ो' या Train mode में '15127 Kashi Vishwanath Express ke stations'"></textarea>
               <div class="grid-2">
                 <select id="ai-stop-color" title="डिफ़ॉल्ट बोर्ड कलर">
                   <option value="yellow" selected>Board: Yellow</option>
@@ -618,9 +641,13 @@
           </div>
 
           <div id="cam-timeline-body" class="cam-body hidden">
+            <div class="cam-ai-bar">
+              <input id="cam-ai-prompt" type="text" placeholder="🤖 AI Director को बोलें: जैसे '0–40% fast 1.6x, मोड़ पर slow + close zoom, आखिरी में gentle orbit'" />
+              <button id="btn-cam-ai" type="button" class="btn-ai">✨ AI Fit</button>
+            </div>
             <div id="cam-ruler" class="cam-ruler" title="Click or drag to scrub timeline"></div>
             <div id="cam-blocks-track" class="cam-track">
-              <span class="cam-empty-hint">Click "Cinematic Auto", "Dynamic Reels", or "+ Add Camera Block"</span>
+              <span class="cam-empty-hint">Blocks को Drag करके आगे-पीछे करें और किनारों से Stretch/Resize करें</span>
               <div id="cam-playhead" class="cam-playhead"></div>
             </div>
 
@@ -632,26 +659,30 @@
               </label>
               <label class="cam-ins-field">
                 <span>Dur (s)</span>
-                <input id="cam-ins-dur" type="number" step="0.5" min="0.5" />
+                <input id="cam-ins-dur" type="number" step="0.5" min="0.8" />
               </label>
               <label class="cam-ins-field cam-ins-wide">
                 <span>Angle Preset</span>
                 <select id="cam-ins-preset">
-                  <option value="follow_close">Follow Close</option>
-                  <option value="wide_overview">Wide Overview</option>
-                  <option value="drone_orbit">Drone Orbit</option>
-                  <option value="low_hero">Low Hero (72°)</option>
-                  <option value="top_down">Top-Down (0°)</option>
+                  <option value="follow_close">Smooth Follow</option>
+                  <option value="wide_overview">High Overview</option>
+                  <option value="drone_orbit">Gentle Orbit</option>
+                  <option value="low_hero">Cinematic Hero</option>
+                  <option value="top_down">Top-Down Map</option>
                   <option value="fly_ahead">Fly-Ahead</option>
                 </select>
+              </label>
+              <label class="cam-ins-field cam-ins-slider">
+                <span>Speed <strong id="cam-ins-speed-val">1.0x</strong></span>
+                <input id="cam-ins-speed" type="range" min="0.4" max="2.4" step="0.1" value="1.0" />
               </label>
               <label class="cam-ins-field cam-ins-slider">
                 <span>Zoom <strong id="cam-ins-zoom-val">+0.0</strong></span>
                 <input id="cam-ins-zoom" type="range" min="-2.5" max="2.5" step="0.1" value="0" />
               </label>
               <label class="cam-ins-field cam-ins-slider">
-                <span>Pitch <strong id="cam-ins-pitch-val">50°</strong></span>
-                <input id="cam-ins-pitch" type="range" min="0" max="75" step="1" value="50" />
+                <span>Pitch <strong id="cam-ins-pitch-val">48°</strong></span>
+                <input id="cam-ins-pitch" type="range" min="0" max="75" step="1" value="48" />
               </label>
               <label class="cam-ins-field cam-ins-slider">
                 <span>Bearing <strong id="cam-ins-bearing-val">0°</strong></span>
