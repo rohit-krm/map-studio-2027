@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { createCameraDirector } from './cameraDirector.js';
 
 (function () {
   const $ = (id) => document.getElementById(id);
@@ -740,7 +741,118 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     }
   }
 
-  // ---- NEW: AI Stop Generator using Local Gemini API Key ----
+  // ---- UPGRADED: Real-Path Verified OSM Overpass Corridor Scan + Gemini Smart Selector ----
+  async function fetchRealPlacesAlongRoute(table) {
+    const totalKm = table.totalKm;
+    const sampleCount = Math.min(24, Math.max(10, Math.round(totalKm / 1.5)));
+    const polyPairs = [];
+    for (let i = 1; i < sampleCount; i++) {
+      const frac = 0.04 + (i / sampleCount) * 0.92;
+      const pt = sampleAt(table, frac * totalKm);
+      polyPairs.push(`${pt.lat.toFixed(5)},${pt.lng.toFixed(5)}`);
+    }
+    const radiusM = totalKm > 60 ? 1200 : 750;
+    const aroundPoly = polyPairs.join(',');
+    const query = `[out:json][timeout:16];(
+      node["place"~"^(city|town|village|hamlet|suburb|neighbourhood|locality)$"]["name"](around:${radiusM},${aroundPoly});
+      node["amenity"~"^(marketplace|bus_station|college|university|hospital)$"]["name"](around:${Math.min(500, radiusM)},${aroundPoly});
+      node["railway"~"^(station|halt)$"]["name"](around:${Math.min(600, radiusM)},${aroundPoly});
+      node["tourism"~"^(attraction|viewpoint|museum|monument)$"]["name"](around:${Math.min(600, radiusM)},${aroundPoly});
+      node["historic"]["name"](around:${Math.min(500, radiusM)},${aroundPoly});
+    );out body 120;`;
+
+    const endpoints = [
+      'https://overpass-api.de/api/interpreter',
+      'https://overpass.kumi.systems/api/interpreter'
+    ];
+
+    let rawElements = [];
+    for (const ep of endpoints) {
+      try {
+        const ctrl = new AbortController();
+        const tm = setTimeout(() => ctrl.abort(), 14000);
+        const r = await fetch(ep, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+          body: 'data=' + encodeURIComponent(query),
+          signal: ctrl.signal
+        });
+        clearTimeout(tm);
+        if (r.ok) {
+          const data = await r.json();
+          if (Array.isArray(data.elements) && data.elements.length) {
+            rawElements = data.elements;
+            break;
+          }
+        }
+      } catch {}
+    }
+
+    const byName = new Map();
+    const minKm = totalKm * 0.05;
+    const maxKm = totalKm * 0.95;
+
+    for (const el of rawElements) {
+      const lat = Number(el.lat);
+      const lng = Number(el.lon);
+      const tags = el.tags || {};
+      const nameEn = (tags['name:en'] || tags.name || '').trim();
+      const nameHi = (tags['name:hi'] || '').trim();
+      const baseName = (nameEn || nameHi).trim();
+      if (!baseName || !Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+
+      const km = findNearestKmOnRoute(table, lat, lng);
+      if (km < minKm || km > maxKm) continue;
+
+      const snapped = sampleAt(table, km);
+      const perpKm = haversineKm(lat, lng, snapped.lat, snapped.lng);
+      if (perpKm > (totalKm > 60 ? 2.0 : 1.15)) continue;
+
+      const pType = tags.place || tags.amenity || tags.railway || tags.tourism || tags.historic || 'landmark';
+      const key = baseName.toLowerCase();
+      const existing = byName.get(key);
+      if (!existing || perpKm < existing.perpKm) {
+        byName.set(key, {
+          name: baseName,
+          name_hi: nameHi || null,
+          type: pType,
+          km: Number(km.toFixed(2)),
+          lat: snapped.lat,
+          lng: snapped.lng,
+          perpKm
+        });
+      }
+    }
+
+    let verified = Array.from(byName.values()).sort((a, b) => a.km - b.km);
+
+    // Resilient Fallback: if Overpass returned < 3 places, reverse-geocode 8 points directly on the route!
+    if (verified.length < 3) {
+      const seen = new Set(verified.map((v) => v.name.toLowerCase()));
+      for (let i = 1; i <= 8; i++) {
+        const km = Number(((i / 9) * totalKm).toFixed(2));
+        const pt = sampleAt(table, km);
+        const nm = await reverseGeocodeName(pt.lat, pt.lng);
+        if (nm && !seen.has(nm.toLowerCase())) {
+          seen.add(nm.toLowerCase());
+          verified.push({
+            name: nm,
+            name_hi: state.lang === 'hi' ? nm : null,
+            type: 'locality',
+            km,
+            lat: pt.lat,
+            lng: pt.lng,
+            perpKm: 0
+          });
+        }
+        await new Promise((r) => setTimeout(r, 280));
+      }
+      verified.sort((a, b) => a.km - b.km);
+    }
+
+    return verified.slice(0, 45).map((item, idx) => ({ source_id: idx + 1, ...item }));
+  }
+
   async function generateStopsWithGemini() {
     const apiKey = (state.geminiKey || '').trim();
     if (!apiKey) {
@@ -756,56 +868,66 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
     const userPrompt = $('ai-stop-prompt').value.trim() ||
       (state.lang === 'hi'
-        ? 'इस रास्ते के बीच 4 प्रमुख और मशहूर स्टॉप्स सही लोकेशन के साथ बताओ।'
-        : 'Suggest 4 major recognizable stops along this route with accurate coordinates.');
+        ? 'इस रास्ते के बीच 4 सबसे प्रमुख बाज़ार या खास स्टॉप्स चुनें।'
+        : 'Select 4 most recognizable towns, bazaars, or landmarks evenly spaced along this route.');
     const defColor = $('ai-stop-color').value || 'yellow';
     const model = (state.geminiModel || 'gemini-2.5-flash').trim();
 
     const btn = $('btn-ai-gen-stops');
     btn.disabled = true;
-    btn.textContent = '⏳ AI सोच रहा है...';
-    $('ai-stop-status').textContent = 'Gemini AI रास्ते के स्टॉप्स तैयार कर रहा है...';
+    btn.textContent = '⏳ रास्ता स्कैन...';
+    $('ai-stop-status').textContent = '🔍 Step 1/2: असली रोड पाथ पर मौजूद बाज़ार व जगहें खोजी जा रही हैं...';
 
-    // Sample 10 corridor coordinates along the actual route so Gemini stays strictly on-route
-    const corridor = [];
-    for (let i = 1; i <= 10; i++) {
-      const pt = sampleAt(state.routeTable, (i / 11) * state.routeTable.totalKm);
-      corridor.push(`${pt.lat.toFixed(4)},${pt.lng.toFixed(4)}`);
-    }
+    try {
+      const verifiedPlaces = await fetchRealPlacesAlongRoute(state.routeTable);
+      if (!verifiedPlaces.length) {
+        throw new Error('इस रास्ते पर कोई verified जगह नहीं मिली — कृपया मैनुअल स्टॉप जोड़ें।');
+      }
 
-    const existingSummary = state.stops.map((s) => `${s.name} (${s.km}km, ${s.color})`).join('; ');
-    const langInstruction = state.lang === 'hi'
-      ? 'Use crisp Hindi (Devanagari) names unless the user asks for English.'
-      : 'Use crisp English names.';
+      btn.textContent = '⏳ AI चुन रहा...';
+      $('ai-stop-status').textContent = `🤖 Step 2/2: ${verifiedPlaces.length} असली जगहें मिलीं! Gemini बेस्ट स्टॉप्स चुन रहा है...`;
 
-    const sysPrompt = `You are a route-mapping assistant for MapStudio.
-Route Start: "${state.start.name}" (${state.start.lat.toFixed(5)}, ${state.start.lng.toFixed(5)})
-Route End: "${state.end.name}" (${state.end.lat.toFixed(5)}, ${state.end.lng.toFixed(5)})
+      const compactList = verifiedPlaces.map((p) => ({
+        source_id: p.source_id,
+        name: p.name,
+        ...(p.name_hi ? { name_hi: p.name_hi } : {}),
+        type: p.type,
+        km: p.km
+      }));
+
+      const langInstruction = state.lang === 'hi'
+        ? 'Write display_name in clean Hindi (Devanagari) unless the user explicitly asks for English.'
+        : 'Write display_name in crisp English.';
+
+      const sysPrompt = `You are a strict route-stop selector for MapStudio.
+Route Start: "${state.start.name}"
+Route End: "${state.end.name}"
 Total Distance: ${state.routeTable.totalKm.toFixed(1)} km (${(state.routeTable.totalKm * KM_TO_MI).toFixed(1)} miles)
-Sampled points along the actual road corridor: [${corridor.join(' | ')}]
-Current stops: ${existingSummary || 'None'}
-Default board color requested: "${defColor}" (allowed: "green","yellow","blue","red","pill")
+Default board color: "${defColor}" (allowed: "green","yellow","blue","red","pill")
 Language rule: ${langInstruction}
+
+VERIFIED_ON_ROUTE_PLACES (100% real places physically located along this exact road, ordered from Start to End):
+${JSON.stringify(compactList)}
 
 User Request: "${userPrompt}"
 
-Return ONLY a valid JSON array (no markdown fences) of stop objects ordered from Start to End:
+Return ONLY a valid JSON array (no markdown fences) selecting stops ONLY from VERIFIED_ON_ROUTE_PLACES:
 [
-  { "name": "Short Stop Name", "lat": 25.8123, "lng": 82.6654, "color": "${defColor}", "confetti": true, "action": "pass" }
+  { "source_id": 3, "display_name": "Short Clean Name", "color": "${defColor}", "confetti": true, "action": "pass" }
 ]
-Rules:
-- Each stop's lat,lng MUST be genuinely near the sampled road corridor between Start and End (not Start or End themselves).
-- Keep names short (2-4 words) for clean road signboards.
-- action must be "pass", "slow", or "halt".`;
+STRICT RULES:
+1. Every item MUST have a valid "source_id" from VERIFIED_ON_ROUTE_PLACES.
+2. NEVER invent, guess, or add any place that is not in VERIFIED_ON_ROUTE_PLACES.
+3. Space the selected stops nicely along the route (preferring towns, bazaars, marketplaces, villages, landmarks over tiny hamlets).
+4. action must be "pass", "slow", or "halt".`;
 
-    try {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           contents: [{ parts: [{ text: sysPrompt }] }],
-          generationConfig: { responseMimeType: 'application/json', temperature: 0.3 }
+          generationConfig: { responseMimeType: 'application/json', temperature: 0.15 }
         })
       });
       if (!res.ok) {
@@ -816,38 +938,35 @@ Rules:
       const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
       const cleaned = rawText.replace(/```json/gi, '').replace(/```/g, '').trim();
       const parsed = JSON.parse(cleaned);
-      if (!Array.isArray(parsed) || !parsed.length) throw new Error('Empty AI list');
+      if (!Array.isArray(parsed) || !parsed.length) throw new Error('Empty AI selection');
 
+      const byId = new Map(verifiedPlaces.map((p) => [p.source_id, p]));
       const allowedColors = new Set(['green', 'yellow', 'blue', 'red', 'pill']);
       const allowedActions = new Set(['pass', 'slow', 'halt']);
+      const usedIds = new Set();
 
-      const newStops = parsed.map((item, idx) => {
-        const lat = Number(item.lat);
-        const lng = Number(item.lng);
-        let km = Number(((idx + 1) * (state.routeTable.totalKm / (parsed.length + 1))).toFixed(2));
-        let sLat = lat, sLng = lng;
-        if (Number.isFinite(lat) && Number.isFinite(lng)) {
-          km = findNearestKmOnRoute(state.routeTable, lat, lng);
-          const snapped = sampleAt(state.routeTable, km);
-          sLat = snapped.lat; sLng = snapped.lng;
-        } else {
-          const snapped = sampleAt(state.routeTable, km);
-          sLat = snapped.lat; sLng = snapped.lng;
-        }
-        return {
+      const newStops = [];
+      parsed.forEach((item, idx) => {
+        const src = byId.get(Number(item.source_id));
+        if (!src || usedIds.has(src.source_id)) return;
+        usedIds.add(src.source_id);
+        newStops.push({
           id: `s_${Date.now()}_${idx}`,
-          name: String(item.name || `Stop ${idx + 1}`).trim(),
-          km,
-          lat: sLat,
-          lng: sLng,
+          name: String(item.display_name || (state.lang === 'hi' && src.name_hi ? src.name_hi : src.name)).trim(),
+          km: src.km,
+          lat: src.lat,
+          lng: src.lng,
           color: allowedColors.has(item.color) ? item.color : defColor,
           confetti: item.confetti !== false,
           action: allowedActions.has(item.action) ? item.action : 'pass',
           prop: null,
           propSize: 1.5,
           propTriggerKm: 1.0
-        };
-      }).sort((a, b) => a.km - b.km);
+        });
+      });
+
+      if (!newStops.length) throw new Error('AI ने कोई valid on-route ID नहीं चुनी — दोबारा कोशिश करें।');
+      newStops.sort((a, b) => a.km - b.km);
 
       state.stops = newStops;
       refreshSpeedProfile();
@@ -855,11 +974,11 @@ Rules:
       syncInteractiveMarkers();
       if (!playing) renderAtSec(elapsedSec, true, 0.033);
 
-      $('ai-stop-status').textContent = `✓ AI ने ${newStops.length} स्टॉप्स रूट पर ऑटो-सेट कर दिए!`;
-      toast(`✨ AI ने ${newStops.length} स्टॉप्स तैयार कर दिए!`);
+      $('ai-stop-status').textContent = `✓ ${verifiedPlaces.length} असली जगहों में से ${newStops.length} सटीक स्टॉप्स सेट हो गए!`;
+      toast(`✨ ${newStops.length} 100% असली ऑन-रूट स्टॉप्स सेट हो गए!`);
     } catch (err) {
       $('ai-stop-status').textContent = `❌ AI Error: ${err.message}`;
-      toast(`AI Error: ${err.message}`, 4000);
+      toast(`AI Error: ${err.message}`, 4200);
     } finally {
       btn.disabled = false;
       btn.textContent = '✨ AI से Stops बनाएँ';
@@ -876,6 +995,7 @@ Rules:
     if (!playing && !state.routeTable) {
       $('prog-text').textContent = `0.0s / ${total.toFixed(1)}s`;
     }
+    if (typeof camDirector !== 'undefined') camDirector.renderUI();
   }
 
   function resizeOverlay() {
@@ -1057,7 +1177,7 @@ Rules:
 
     map = new maplibregl.Map({
       container: 'map',
-      maxPitch: 70,
+      maxPitch: 75,
       preserveDrawingBuffer: true,
       style: {
         version: 8,
@@ -2870,11 +2990,19 @@ Rules:
     const targetZoom = getDynamicZoom(km, activeClip, isEndHold, endHoldFrac, hookFx);
     smoothZoom = (instant || isHook || isEndHold) ? targetZoom : smoothZoom + (targetZoom - smoothZoom) * kZoom;
 
-    const targetTilt = Math.min(70, state.tilt + (hookFx.active ? hookFx.tiltAdd : 0));
+    const targetTilt = Math.min(75, state.tilt + (hookFx.active ? hookFx.tiltAdd : 0));
     smoothTilt = (instant || isHook) ? targetTilt : smoothTilt + (targetTilt - smoothTilt) * kZoom;
 
     const targetBearing = state.cameraMode === 'north' ? 0 : getLookAheadBearing(tbl, km);
     smoothBearing = instant ? targetBearing : lerpAngle(smoothBearing, targetBearing, kBear);
+
+    // Non-destructive Cinematic Camera Director override (when OFF, returns null => 100% identical to before)
+    const dirCam = camDirector.evaluate(sec, state.zoom, state.tilt, targetBearing);
+    if (dirCam) {
+      smoothZoom = dirCam.zoom;
+      smoothTilt = dirCam.pitch;
+      smoothBearing = dirCam.bearing;
+    }
 
     const vh = $('map').clientHeight || 640;
     const shiftDownPx = Math.round(vh * ((state.carOffsetPct - 50) / 100));
@@ -2933,6 +3061,7 @@ Rules:
     const totalSec = getTotalTimelineSec();
     $('scrubber').value = Math.round((sec / totalSec) * 1000);
     $('prog-text').textContent = `${sec.toFixed(1)}s / ${totalSec.toFixed(1)}s`;
+    camDirector.updatePlayhead(sec);
     return { activeClip, clipLocalSec };
   }
 
@@ -3137,6 +3266,7 @@ Rules:
     abortExport = false;
     playing = false;
     syncInteractiveMarkers();
+    camDirector.setVisibleForExport(true);
     stopPassTimes = {};
     glbClockPrev = startSec;
     kidsClockPrev = startSec;
@@ -3245,6 +3375,7 @@ Rules:
       map.resize();
       resizeOverlay();
       syncInteractiveMarkers();
+      camDirector.setVisibleForExport(false);
       $('btn-export').disabled = false;
       $('btn-stop-export').classList.add('hidden');
       $('rec-badge').classList.add('hidden');
@@ -3560,6 +3691,20 @@ Rules:
     elapsedSec = (Number(e.target.value) / 1000) * getTotalTimelineSec();
     renderAtSec(elapsedSec, true, 0.033);
   });
+
+  const camDirector = createCameraDirector({
+    getTotalSec: () => getTotalTimelineSec(),
+    getCurSec: () => elapsedSec,
+    onSeek: (sec) => {
+      if (!state.routeTable) return;
+      elapsedSec = Math.max(0, Math.min(getTotalTimelineSec(), sec));
+      renderAtSec(elapsedSec, true, 0.033);
+    },
+    onChange: () => {
+      if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
+    }
+  });
+  camDirector.bindEvents();
 
   syncCompassControl();
   updateExportButtonLabel();

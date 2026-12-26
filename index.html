@@ -597,6 +597,77 @@
             <span class="dot"></span> <span id="rec-text">Exporting...</span>
           </div>
         </div>
+        <!-- Collapsible Cinematic Camera Timeline Editor (Non-Destructive) -->
+        <div id="cam-timeline-panel" class="cam-panel">
+          <div class="cam-head">
+            <div class="cam-head-left">
+              <button id="btn-cam-collapse" type="button" class="btn-cam-toggle" title="Expand / Collapse Camera Timeline">
+                <span>🎬 Camera Timeline</span>
+                <span id="cam-collapse-arrow">▴</span>
+              </button>
+              <label class="cam-switch">
+                <input id="opt-cam-director" type="checkbox" />
+                <span>Camera Director</span>
+              </label>
+            </div>
+            <div class="cam-head-right">
+              <button id="btn-cam-add" type="button" class="btn-chip">+ Add Camera Block</button>
+              <button id="btn-cam-auto" type="button" class="btn-chip cam-preset-btn">✨ Cinematic Auto</button>
+              <button id="btn-cam-reels" type="button" class="btn-chip cam-preset-btn">⚡ Dynamic Reels</button>
+            </div>
+          </div>
+
+          <div id="cam-timeline-body" class="cam-body hidden">
+            <div id="cam-ruler" class="cam-ruler" title="Click or drag to scrub timeline"></div>
+            <div id="cam-blocks-track" class="cam-track">
+              <span class="cam-empty-hint">Click "Cinematic Auto", "Dynamic Reels", or "+ Add Camera Block"</span>
+              <div id="cam-playhead" class="cam-playhead"></div>
+            </div>
+
+            <!-- Slim Selected-Block Inspector -->
+            <div id="cam-inspector" class="cam-inspector hidden">
+              <label class="cam-ins-field">
+                <span>Start (s)</span>
+                <input id="cam-ins-start" type="number" step="0.5" min="0" />
+              </label>
+              <label class="cam-ins-field">
+                <span>Dur (s)</span>
+                <input id="cam-ins-dur" type="number" step="0.5" min="0.5" />
+              </label>
+              <label class="cam-ins-field cam-ins-wide">
+                <span>Angle Preset</span>
+                <select id="cam-ins-preset">
+                  <option value="follow_close">Follow Close</option>
+                  <option value="wide_overview">Wide Overview</option>
+                  <option value="drone_orbit">Drone Orbit</option>
+                  <option value="low_hero">Low Hero (72°)</option>
+                  <option value="top_down">Top-Down (0°)</option>
+                  <option value="fly_ahead">Fly-Ahead</option>
+                </select>
+              </label>
+              <label class="cam-ins-field cam-ins-slider">
+                <span>Zoom <strong id="cam-ins-zoom-val">+0.0</strong></span>
+                <input id="cam-ins-zoom" type="range" min="-2.5" max="2.5" step="0.1" value="0" />
+              </label>
+              <label class="cam-ins-field cam-ins-slider">
+                <span>Pitch <strong id="cam-ins-pitch-val">50°</strong></span>
+                <input id="cam-ins-pitch" type="range" min="0" max="75" step="1" value="50" />
+              </label>
+              <label class="cam-ins-field cam-ins-slider">
+                <span>Bearing <strong id="cam-ins-bearing-val">0°</strong></span>
+                <input id="cam-ins-bearing" type="range" min="-180" max="180" step="5" value="0" />
+              </label>
+              <label class="cam-ins-field cam-ins-wide">
+                <span>Transition</span>
+                <select id="cam-ins-trans">
+                  <option value="smooth">Smooth Ease</option>
+                  <option value="cut">Hard Cut</option>
+                </select>
+              </label>
+              <button id="btn-cam-del" type="button" class="btn-x" title="Delete Camera Block">✕</button>
+            </div>
+          </div>
+        </div>
       </main>
     </section>
 
