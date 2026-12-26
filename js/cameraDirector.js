@@ -55,7 +55,7 @@ export function createCameraDirector({ getTotalSec, getCurSec, getRouteMeta, get
     const localSec = Math.max(0, sec - blk.start);
     const orbitAdd = (p.orbitSpeed || 0) * localSec;
     return {
-      zoom: clamp(baseZoom + blk.zoomOffset, 8.5, 18.0),
+      zoom: clamp(baseZoom + blk.zoomOffset, 2.0, 18.0),
       pitch: clamp(blk.pitch, 0, 75),
       bearing: wrapDeg(baseBearing + blk.bearingOffset + orbitAdd)
     };
@@ -95,18 +95,17 @@ export function createCameraDirector({ getTotalSec, getCurSec, getRouteMeta, get
       }
       if (prevIdx === -1) return null;
       const prevBlk = list[prevIdx];
-      return computeBlockPose(prevBlk, prevBlk.start + prevBlk.duration, baseZoom, baseBearing);
+      return { ...computeBlockPose(prevBlk, prevBlk.start + prevBlk.duration, baseZoom, baseBearing), activeId: prevBlk.id };
     }
 
     const blk = list[activeIdx];
     const targetPose = computeBlockPose(blk, sec, baseZoom, baseBearing);
 
-    if (blk.transition === 'cut') return targetPose;
+    if (blk.transition === 'cut') return { ...targetPose, activeId: blk.id };
 
-    // Gentle, silky 1.4s cubic ease-in-out between angles (never jarring!)
     const transDur = Math.min(1.5, Math.max(0.4, blk.duration * 0.38));
     const localSec = sec - blk.start;
-    if (localSec >= transDur) return targetPose;
+    if (localSec >= transDur) return { ...targetPose, activeId: blk.id };
 
     let fromPose;
     if (activeIdx > 0) {
@@ -120,8 +119,41 @@ export function createCameraDirector({ getTotalSec, getCurSec, getRouteMeta, get
     return {
       zoom: fromPose.zoom + (targetPose.zoom - fromPose.zoom) * ease,
       pitch: fromPose.pitch + (targetPose.pitch - fromPose.pitch) * ease,
-      bearing: lerpAngleShortest(fromPose.bearing, targetPose.bearing, ease)
+      bearing: lerpAngleShortest(fromPose.bearing, targetPose.bearing, ease),
+      activeId: blk.id
     };
+  }
+
+  // 3.5s Auto-Director Cutaways: Shot 1 Low Chase -> Shot 2 Bird-Eye -> Shot 3 Side-Tracking
+  function applyPresetAutoCutaway() {
+    const total = Math.max(7, getTotalSec());
+    const cycle = [
+      { preset: 'low_hero',      zoomOffset:  1.1, pitch: 60, bearingOffset:  0, spd: 1.15 }, // Low-angle chase
+      { preset: 'wide_overview', zoomOffset: -1.5, pitch: 22, bearingOffset:  0, spd: 1.00 }, // Bird-eye drone
+      { preset: 'fly_ahead',     zoomOffset:  0.6, pitch: 52, bearingOffset: 58, spd: 0.92 }  // Side-tracking shot
+    ];
+    director.blocks = [];
+    let t = 0, i = 0;
+    const seg = 3.5;
+    while (t < total - 0.5) {
+      const dur = Number(Math.min(seg, total - t).toFixed(1));
+      if (dur < 0.8) break;
+      const c = cycle[i % cycle.length];
+      const blk = makeBlock(c.preset, t, dur, 'smooth', c.spd);
+      blk.zoomOffset = c.zoomOffset;
+      blk.pitch = c.pitch;
+      blk.bearingOffset = c.bearingOffset;
+      director.blocks.push(blk);
+      t = Number((t + dur).toFixed(1));
+      i++;
+    }
+    director.enabled = true;
+    director.collapsed = false;
+    director.selectedId = director.blocks[0]?.id || null;
+    renderUI();
+    onSpeedChange();
+    onChange();
+    onToast('🎬 3.5s Auto-Director (Chase → Bird-Eye → Side Track) सेट हो गया!');
   }
 
   // Simplified, Spacious 4-Block Cinematic Auto (No Clutter!)
@@ -405,6 +437,7 @@ Rules:
     $('btn-cam-add')?.addEventListener('click', addBlock);
     $('btn-cam-auto')?.addEventListener('click', applyPresetCinematicAuto);
     $('btn-cam-reels')?.addEventListener('click', applyPresetDynamicReels);
+    $('btn-cam-cutaway')?.addEventListener('click', applyPresetAutoCutaway);
     $('btn-cam-ai')?.addEventListener('click', generateTimelineWithAI);
 
     // Global mousemove/mouseup for NLE block dragging & edge resizing
@@ -517,10 +550,17 @@ Rules:
     renderUI();
   }
 
+  function getTransitionSecs() {
+    if (!director.enabled) return [];
+    const list = sortedBlocks();
+    return list.slice(1).map((b) => b.start);
+  }
+
   return {
     state: director,
     evaluate,
     getSpeedMultiplierAt,
+    getTransitionSecs,
     updatePlayhead,
     renderUI,
     setVisibleForExport,

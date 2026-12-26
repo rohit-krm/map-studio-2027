@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createCameraDirector } from './cameraDirector.js';
+import { createSoundEngine } from './soundEngine.js';
+import { attachSmartSearch } from './smartSearch.js';
 
 (function () {
   const $ = (id) => document.getElementById(id);
@@ -32,6 +34,12 @@ import { createCameraDirector } from './cameraDirector.js';
     flagCustom: null,          // { type:'glb'|'image', scene, root, mixer, img, clockPrev }
     routeMode: 'road',         // 'road'|'train'|'flight'
     trainCoaches: 6,
+    soundProfile: 'auto',      // 'auto'|'car'|'bike'|'horse'|'train'|'flight'|'off'
+    soundVol: 0.72,
+    eventSfx: true,
+    envMode: 'day',            // 'day'|'night'|'snow'|'morph'
+    speedRamp: true,
+    showStopFacts: true,
 
     // Gemini AI Local Config
     geminiKey: localStorage.getItem('mapstudio_gemini_key') || '',
@@ -158,6 +166,9 @@ import { createCameraDirector } from './cameraDirector.js';
   let lastEndPinRect = null;
   let lastKidsRect = null;
   let lastFlagRect = null;
+  const soundEngine = createSoundEngine();
+  let lastCamBlockId = null;
+  let lastTurboStopId = null;
   let dragTarget = null;
   let dragOffsetX = 0;
   let dragOffsetY = 0;
@@ -167,6 +178,16 @@ import { createCameraDirector } from './cameraDirector.js';
   const frame = $('video-frame');
 
   // ---- Unit Helpers (KM vs Miles) ----
+  function resolveSoundProfile() {
+    if (state.soundProfile === 'off') return 'off';
+    if (state.soundProfile !== 'auto') return state.soundProfile;
+    if (state.routeMode === 'train' || state.vehicle === 'train') return 'train';
+    if (state.routeMode === 'flight' || state.vehicle === 'flight') return 'flight';
+    if (state.vehicle === 'cycle') return 'bike';
+    if (state.vehicle === 'santa') return 'horse';
+    return 'car';
+  }
+
   function kmToDisp(km) { return state.unit === 'mi' ? km * KM_TO_MI : km; }
   function dispToKm(val) { return state.unit === 'mi' ? val / KM_TO_MI : val; }
   function unitLabel() { return state.unit === 'mi' ? 'mi' : 'km'; }
@@ -298,6 +319,7 @@ import { createCameraDirector } from './cameraDirector.js';
         playing = false;
         $('btn-play').textContent = '▶ Play';
         cancelAnimationFrame(rafId);
+        soundEngine.stopEngine();
       }
     } else {
       if (!mapInitialized) {
@@ -638,18 +660,30 @@ import { createCameraDirector } from './cameraDirector.js';
 
       if (table && state.stops.length) {
         const approxKm = u * table.totalKm;
+        const zoneScale = Math.max(0.6, Math.min(3.5, table.totalKm * 0.035));
         for (const st of state.stops) {
+          const d = approxKm - st.km;
           if (st.action === 'slow' || st.action === 'halt') {
-            const d = approxKm - st.km;
-            const preZone = st.action === 'halt' ? 0.95 : 0.80;
-            const postZone = 0.22;
-            const minSpd = st.action === 'halt' ? 0.03 : 0.38;
+            const preZone = (st.action === 'halt' ? 0.95 : 0.80) * zoneScale;
+            const postZone = 0.32 * zoneScale;
+            const minSpd = st.action === 'halt' ? 0.04 : 0.34;
             if (d >= -preZone && d <= 0) {
               const p = 1 - Math.abs(d) / preZone;
               spd *= 1 - (1 - minSpd) * (0.5 - 0.5 * Math.cos(p * Math.PI));
             } else if (d > 0 && d <= postZone) {
               const p = d / postZone;
               spd *= minSpd + (1 - minSpd) * (0.5 - 0.5 * Math.cos(p * Math.PI));
+            }
+          } else if (state.speedRamp) {
+            // Viral Speed Ramping: cinematic slow-mo approaching stop -> Turbo Boost after passing!
+            const preZone = 0.65 * zoneScale;
+            const boostZone = 0.95 * zoneScale;
+            if (d >= -preZone && d <= 0) {
+              const p = 1 - Math.abs(d) / preZone;
+              spd *= 1 - 0.58 * (0.5 - 0.5 * Math.cos(p * Math.PI));
+            } else if (d > 0 && d <= boostZone) {
+              const p = d / boostZone;
+              spd *= 1 + 0.62 * Math.sin(p * Math.PI);
             }
           }
         }
@@ -940,7 +974,7 @@ User Request: "${userPrompt}"
 
 Return ONLY a valid JSON array (no markdown fences) selecting stops ONLY from VERIFIED_ON_ROUTE_PLACES:
 [
-  { "source_id": 3, "display_name": "Short Clean Name", "color": "${defColor}", "confetti": true, "action": "pass" }
+  { "source_id": 3, "display_name": "Short Clean Name", "fact": "Short 4-7 word viral/interesting fact about this place", "color": "${defColor}", "confetti": true, "action": "pass" }
 ]
 STRICT RULES:
 1. Every item MUST have a valid "source_id" from VERIFIED_ON_ROUTE_PLACES.
@@ -980,6 +1014,7 @@ STRICT RULES:
         newStops.push({
           id: `s_${Date.now()}_${idx}`,
           name: String(item.display_name || (state.lang === 'hi' && src.name_hi ? src.name_hi : src.name)).trim(),
+          fact: String(item.fact || '').trim(),
           km: src.km,
           lat: src.lat,
           lng: src.lng,
@@ -1014,10 +1049,12 @@ STRICT RULES:
 
   function updateExportButtonLabel() {
     const total = getTotalTimelineSec();
-    const s = Math.max(0, Math.min(total - 1, Number($('exp-start').value) || 0));
-    const len = Math.max(2, Math.min(total - s, Number($('exp-length').value) || Math.ceil(total)));
+    const s = Math.max(0, Math.min(Math.max(0, total - 1), Number($('exp-start').value) || 0));
+    const len = Math.max(1, Math.min(Math.max(1, total - s), Number($('exp-length').value) || Math.ceil(total)));
     state.expStartSec = s;
     state.expLengthSec = len;
+    const warnEl = $('exp-ram-warn');
+    if (warnEl) warnEl.classList.toggle('hidden', len <= 60);
     $('btn-export').textContent = `⬇ Export MP4 (${s}s → ${Math.round((s + len) * 10) / 10}s • ${state.exportFps}fps)`;
     if (!playing && !state.routeTable) {
       $('prog-text').textContent = `0.0s / ${total.toFixed(1)}s`;
@@ -1290,6 +1327,7 @@ STRICT RULES:
         playing = false;
         $('btn-play').textContent = '▶ Play';
         cancelAnimationFrame(rafId);
+        soundEngine.stopEngine();
       }
       addLandmarkAt(e.lngLat.lat, e.lngLat.lng, null);
     });
@@ -1570,6 +1608,7 @@ STRICT RULES:
           </select>
         </div>
         <input type="text" class="lm-coords st-coords" value="${coordVal}" placeholder="Exact Coords: lat, lng" />
+        <input type="text" class="st-fact" value="${st.fact || ''}" placeholder="💡 Floating Fact Card text (e.g. NYC Traffic Cost: $1,800/yr)" />
         <div class="grid-2" style="align-items:center;">
           <label class="check-row" style="font-size:10.5px;">
             <input type="checkbox" class="st-confetti" ${st.confetti ? 'checked' : ''} />
@@ -1617,6 +1656,10 @@ STRICT RULES:
 
       div.querySelector('.st-name').addEventListener('input', (e) => {
         st.name = e.target.value;
+        if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
+      });
+      div.querySelector('.st-fact').addEventListener('input', (e) => {
+        st.fact = e.target.value;
         if (state.routeTable && !playing) renderAtSec(elapsedSec, true, 0.033);
       });
 
@@ -2860,32 +2903,233 @@ STRICT RULES:
     c.fillStyle = '#22c55e'; c.beginPath(); c.arc(25.5, 6.5, 1.8, 0, Math.PI * 2); c.fill();
   }
 
+  // Realistic Railway Track (Ballast + Wooden Sleepers + Twin Steel Rails) drawn cleanly on Canvas
+  function drawRealisticRailwayTrack(c, w, h) {
+    const tbl = state.routeTable;
+    if (!tbl || state.routeMode !== 'train') return;
+    const coords = tbl.coords;
+    if (coords.length < 2) return;
+
+    // Project visible route polyline into screen points
+    const pts = [];
+    const stride = Math.max(1, Math.floor(coords.length / 240));
+    for (let i = 0; i < coords.length; i += stride) {
+      const p = map.project(coords[i]);
+      pts.push(p);
+    }
+    const lastP = map.project(coords[coords.length - 1]);
+    pts.push(lastP);
+
+    c.save();
+    c.lineCap = 'butt';
+    c.lineJoin = 'round';
+
+    // 1. Crushed stone ballast bed
+    c.strokeStyle = 'rgba(71, 85, 105, 0.72)';
+    c.lineWidth = 14;
+    c.beginPath();
+    pts.forEach((p, idx) => idx === 0 ? c.moveTo(p.x, p.y) : c.lineTo(p.x, p.y));
+    c.stroke();
+
+    // 2. Cross wooden/concrete sleepers spaced every 7px along screen path
+    c.strokeStyle = '#78350f';
+    c.lineWidth = 2.2;
+    let carry = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i];
+      if ((a.x < -30 && b.x < -30) || (a.x > w + 30 && b.x > w + 30) || (a.y < -30 && b.y < -30) || (a.y > h + 30 && b.y > h + 30)) continue;
+      const segLen = Math.hypot(b.x - a.x, b.y - a.y);
+      if (segLen < 0.5) continue;
+      const ux = (b.x - a.x) / segLen;
+      const uy = (b.y - a.y) / segLen;
+      const nx = -uy * 5.6;
+      const ny = ux * 5.6;
+      let d = carry;
+      while (d <= segLen) {
+        const sx = a.x + ux * d;
+        const sy = a.y + uy * d;
+        c.beginPath();
+        c.moveTo(sx - nx, sy - ny);
+        c.lineTo(sx + nx, sy + ny);
+        c.stroke();
+        d += 7;
+      }
+      carry = d - segLen;
+    }
+
+    // 3. Twin parallel metallic steel rails (offset ±3.2px from centerline)
+    [-3.2, 3.2].forEach((off) => {
+      c.strokeStyle = '#e2e8f0';
+      c.lineWidth = 1.6;
+      c.beginPath();
+      for (let i = 0; i < pts.length; i++) {
+        const prev = pts[Math.max(0, i - 1)];
+        const next = pts[Math.min(pts.length - 1, i + 1)];
+        const dl = Math.hypot(next.x - prev.x, next.y - prev.y) || 1;
+        const nx = -(next.y - prev.y) / dl;
+        const ny = (next.x - prev.x) / dl;
+        const rx = pts[i].x + nx * off;
+        const ry = pts[i].y + ny * off;
+        if (i === 0) c.moveTo(rx, ry); else c.lineTo(rx, ry);
+      }
+      c.stroke();
+    });
+    c.restore();
+  }
+
+  // Tightly Coupled Train Coaches (Exact Screen-Space Walking -> Zero Gaps at ANY Zoom!)
   function drawTrainArticulated(c, curKm, scale, braking) {
     const tbl = state.routeTable;
     if (!tbl) return;
     const count = Math.max(1, Math.min(12, state.trainCoaches || 6));
     const s = scale * state.carSize;
-    // Dynamic spacing along route based on current zoom so coaches connect tightly!
-    const metersPerPx = (156543.03 * Math.cos(toRad(state.start.lat))) / Math.pow(2, smoothZoom);
-    const gapKm = Math.max(0.015, (38 * s * metersPerPx) / 1000);
+    const desiredPxGap = 35.5 * s; // Exact coach length (38*0.92 = 34.96px) + 0.5px coupler!
 
-    // Draw trailing coaches from tail to engine
-    for (let i = count; i >= 1; i--) {
-      const cKm = Math.max(0, curKm - i * gapKm);
-      const p1 = sampleAt(tbl, cKm);
-      const p2 = sampleAt(tbl, Math.min(tbl.totalKm, cKm + 0.03));
-      const pt1 = map.project([p1.lng, p1.lat]);
-      const pt2 = map.project([p2.lng, p2.lat]);
-      const ang = Math.hypot(pt2.x - pt1.x, pt2.y - pt1.y) > 0.001
-        ? Math.atan2(pt2.y - pt1.y, pt2.x - pt1.x) + Math.PI / 2
+    // Walk backward from curKm along actual route until each coach is exactly desiredPxGap apart on screen
+    const coachPositions = [];
+    let scanKm = curKm;
+    let prevPt = map.project([sampleAt(tbl, curKm).lng, sampleAt(tbl, curKm).lat]);
+    const stepKm = Math.max(0.005, tbl.totalKm / 1800);
+
+    for (let i = 1; i <= count; i++) {
+      let accPx = 0;
+      let lastPt = prevPt;
+      while (scanKm > 0 && accPx < desiredPxGap) {
+        scanKm = Math.max(0, scanKm - stepKm);
+        const sp = sampleAt(tbl, scanKm);
+        const pt = map.project([sp.lng, sp.lat]);
+        accPx += Math.hypot(pt.x - lastPt.x, pt.y - lastPt.y);
+        lastPt = pt;
+      }
+      const pAhead = sampleAt(tbl, Math.min(tbl.totalKm, scanKm + Math.max(0.02, stepKm * 2)));
+      const ptAhead = map.project([pAhead.lng, pAhead.lat]);
+      const ang = Math.hypot(ptAhead.x - lastPt.x, ptAhead.y - lastPt.y) > 0.001
+        ? Math.atan2(ptAhead.y - lastPt.y, ptAhead.x - lastPt.x) + Math.PI / 2
         : smoothAngle;
+      coachPositions.push({ x: lastPt.x, y: lastPt.y, ang, prevX: prevPt.x, prevY: prevPt.y });
+      prevPt = lastPt;
+    }
+
+    // Draw dark steel couplers first, then coaches from tail to front
+    for (let i = coachPositions.length - 1; i >= 0; i--) {
+      const cp = coachPositions[i];
       c.save();
-      c.translate(pt1.x, pt1.y);
-      c.rotate(ang);
+      c.strokeStyle = '#0f172a';
+      c.lineWidth = Math.max(3, 5.5 * s);
+      c.beginPath();
+      c.moveTo(cp.x, cp.y);
+      c.lineTo(cp.prevX, cp.prevY);
+      c.stroke();
+
+      c.translate(cp.x, cp.y);
+      c.rotate(cp.ang);
       c.scale(s * 0.92, s * 0.92);
-      drawTrainCoach(c, false, braking && i === count);
+      drawTrainCoach(c, false, braking && i === coachPositions.length - 1);
       c.restore();
     }
+  }
+
+  // ---- Environment Morphing (Day -> Night + Headlights -> Snowfall) ----
+  function drawEnvironmentFx(c, w, h, driveFrac, carX, carY, ang, curSec) {
+    let nightAlpha = 0;
+    let snowAlpha = 0;
+    if (state.envMode === 'night') nightAlpha = 1;
+    else if (state.envMode === 'snow') snowAlpha = 1;
+    else if (state.envMode === 'morph') {
+      // Smooth auto-morph: 0–35% Day -> 35–65% Night -> 65–100% Night + Snow
+      if (driveFrac > 0.30) nightAlpha = Math.min(1, (driveFrac - 0.30) / 0.22);
+      if (driveFrac > 0.62) snowAlpha = Math.min(1, (driveFrac - 0.62) / 0.18);
+    }
+
+    if (nightAlpha > 0.01) {
+      c.save();
+      c.fillStyle = `rgba(6, 12, 32, ${0.46 * nightAlpha})`;
+      c.fillRect(0, 0, w, h);
+
+      // Glowing dual headlight beam cone ahead of vehicle
+      c.translate(carX, carY);
+      c.rotate(ang);
+      const beamLen = 115 * state.carSize;
+      const g = c.createRadialGradient(0, -14, 4, 0, -beamLen * 0.55, beamLen);
+      g.addColorStop(0, `rgba(254, 249, 195, ${0.52 * nightAlpha})`);
+      g.addColorStop(0.5, `rgba(250, 204, 21, ${0.20 * nightAlpha})`);
+      g.addColorStop(1, 'rgba(250, 204, 21, 0)');
+      c.fillStyle = g;
+      c.beginPath();
+      c.moveTo(-8, -14);
+      c.lineTo(-42 * state.carSize, -beamLen);
+      c.lineTo(42 * state.carSize, -beamLen);
+      c.lineTo(8, -14);
+      c.closePath();
+      c.fill();
+      c.restore();
+    }
+
+    if (snowAlpha > 0.01) {
+      c.save();
+      c.fillStyle = '#ffffff';
+      const flakes = 68;
+      for (let i = 0; i < flakes; i++) {
+        const seed = (i + 1) * 73.13;
+        const speed = 42 + (i % 5) * 22;
+        const sx = ((seed * 19.7 + curSec * (14 + (i % 4) * 5) + Math.sin(curSec * 1.8 + seed) * 18) % (w + 40) + (w + 40)) % (w + 40) - 20;
+        const sy = ((seed * 31.3 + curSec * speed) % (h + 20));
+        const r = 1.4 + (i % 4) * 0.7;
+        c.globalAlpha = snowAlpha * (0.45 + (i % 3) * 0.22);
+        c.beginPath();
+        c.arc(sx, sy, r, 0, Math.PI * 2);
+        c.fill();
+      }
+      c.restore();
+    }
+  }
+
+  // ---- Floating Stop AI Fact Card + Bold Caption ----
+  function drawStopFactCard(c, w, h, topBottomY, curSec) {
+    if (!state.showStopFacts) return;
+    // Find most recently crossed stop within the last 3.4 seconds that has a fact or name
+    let activeSt = null;
+    let age = 999;
+    state.stops.forEach((st) => {
+      const pt = stopPassTimes[st.id];
+      if (pt !== undefined) {
+        const a = curSec - pt;
+        if (a >= 0 && a <= 3.4 && a < age) {
+          age = a;
+          activeSt = st;
+        }
+      }
+    });
+    if (!activeSt) return;
+    const factTxt = (activeSt.fact && activeSt.fact.trim())
+      ? activeSt.fact.trim()
+      : `${activeSt.name} • ${fmtDist(activeSt.km, state.unit === 'mi' ? 1 : 0)}`;
+
+    const alpha = Math.min(1, age / 0.22, Math.max(0, (3.4 - age) / 0.35));
+    const cardW = Math.min(w - 36, 326);
+    const cardH = 52;
+    const cx = (w - cardW) / 2;
+    const cy = (topBottomY || 64) + 12;
+
+    c.save();
+    c.globalAlpha = alpha;
+    c.shadowColor = 'rgba(0,0,0,0.72)';
+    c.shadowBlur = 18;
+    c.fillStyle = 'rgba(11, 17, 32, 0.92)';
+    c.strokeStyle = '#facc15';
+    c.lineWidth = 1.8;
+    c.beginPath(); c.roundRect(cx, cy, cardW, cardH, 12); c.fill(); c.stroke();
+    c.shadowBlur = 0;
+
+    c.font = '800 12.5px "Noto Sans Devanagari", "Poppins", "Inter", sans-serif';
+    c.fillStyle = '#fde047';
+    c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText(`📍 ${activeSt.name}`, w / 2, cy + 18, cardW - 20);
+
+    c.font = '700 11.5px "Noto Sans Devanagari", "Inter", sans-serif';
+    c.fillStyle = '#f8fafc';
+    c.fillText(factTxt, w / 2, cy + 37, cardW - 20);
+    c.restore();
   }
 
   function drawCycleIcon(c, phase, isMoving) {
@@ -3032,6 +3276,10 @@ STRICT RULES:
     const isPipSwap = Boolean(hasMedia && !videoFinished && alpha > 0.02 && activeClip.position === 'pip_full');
 
     if (!isPipSwap) {
+      if (state.routeMode === 'train') {
+        drawRealisticRailwayTrack(c, w, h);
+      }
+      drawEnvironmentFx(c, w, h, driveFrac, carX, carY, ang, curSec);
       drawLandmarks(c, w, h, vehLat, vehLng, curSec);
 
       const endEase = isEndHold ? (1 - Math.pow(1 - Math.min(1, endHoldFrac * 2.2), 3)) : 0;
@@ -3069,10 +3317,21 @@ STRICT RULES:
           drawStopBoardFixed(c, w, h, pt.x, pt.y, st.name, st.color, distKm, passed);
         }
 
-        if (st.confetti && passed) {
-          if (stopPassTimes[st.id] === undefined) stopPassTimes[st.id] = curSec;
-          const age = curSec - stopPassTimes[st.id];
-          if (age >= 0 && age <= 1.25) drawConfettiBurst(c, pt.x, pt.y - 26, age, false, w, h);
+        if (passed) {
+          if (stopPassTimes[st.id] === undefined) {
+            stopPassTimes[st.id] = curSec;
+            if (playing && !exporting && state.eventSfx) {
+              soundEngine.playPop();
+              if (state.speedRamp && st.action === 'pass' && lastTurboStopId !== st.id) {
+                lastTurboStopId = st.id;
+                setTimeout(() => { if (playing) soundEngine.playTurbo(); }, 220);
+              }
+            }
+          }
+          if (st.confetti) {
+            const age = curSec - stopPassTimes[st.id];
+            if (age >= 0 && age <= 1.25) drawConfettiBurst(c, pt.x, pt.y - 26, age, false, w, h);
+          }
         }
       });
 
@@ -3139,6 +3398,7 @@ STRICT RULES:
     drawCompass(c, w, h);
     const topBottomY = drawTopDistanceBar(c, w, curKm, totalKm, driveFrac);
     drawCountryFlagOverlay(c, w, h, topBottomY, curSec);
+    drawStopFactCard(c, w, h, topBottomY, curSec);
     drawEndSummaryCard(c, w, h, endHoldFrac, totalKm);
 
     if (!exporting && (lastClipRect || lastSummaryRect || lastKidsRect)) {
@@ -3230,6 +3490,10 @@ STRICT RULES:
       smoothZoom = dirCam.zoom;
       smoothTilt = dirCam.pitch;
       smoothBearing = dirCam.bearing;
+      if (playing && !exporting && state.eventSfx && dirCam.activeId && lastCamBlockId && dirCam.activeId !== lastCamBlockId) {
+        soundEngine.playWhoosh();
+      }
+      if (dirCam.activeId) lastCamBlockId = dirCam.activeId;
     }
 
     const vh = $('map').clientHeight || 640;
@@ -3301,9 +3565,12 @@ STRICT RULES:
     const totalSec = getTotalTimelineSec();
     elapsedSec = Math.min(totalSec, elapsedSec + dt);
     renderAtSec(elapsedSec, false, dt);
+    const isStoppedNow = curSpeedFactor < 0.04;
+    soundEngine.updateLive(resolveSoundProfile(), curSpeedFactor, elapsedSec, dt, isStoppedNow);
     if (elapsedSec >= totalSec) {
       playing = false;
       $('btn-play').textContent = '▶ Play';
+      soundEngine.stopEngine();
       syncInteractiveMarkers();
       return;
     }
@@ -3540,12 +3807,62 @@ STRICT RULES:
     const mapCanvas = map.getCanvas();
     const fileBase = `mapstudio-pro-${state.region}-${fps}fps-${startSec}s-to-${startSec + lenSec}s.mp4`;
 
+    soundEngine.stopEngine();
+    let audioBuffer = null;
+    let canEncodeAudio = false;
+    const activeSoundProfile = resolveSoundProfile();
+
+    if (activeSoundProfile !== 'off' && typeof AudioEncoder !== 'undefined') {
+      try {
+        const aSup = await AudioEncoder.isConfigSupported({ codec: 'mp4a.40.2', numberOfChannels: 2, sampleRate: 48000, bitrate: 128000 });
+        if (aSup?.supported) {
+          $('rec-text').textContent = 'Rendering Audio...';
+          const hookDurA = getHookDurationSec();
+          const sfxEvents = [];
+          if (state.eventSfx) {
+            camDirector.getTransitionSecs().forEach((ts) => sfxEvents.push({ sec: ts, type: 'whoosh' }));
+            // Estimate exact stop crossing seconds for Pop & Turbo SFX
+            state.stops.forEach((st) => {
+              const targetFrac = st.km / Math.max(0.05, state.routeTable.totalKm);
+              const cum = state.routeTable.speedProfile?.cum;
+              let uFound = targetFrac;
+              if (cum) {
+                for (let k = 0; k < cum.length; k++) {
+                  if (cum[k] >= targetFrac) { uFound = k / (cum.length - 1); break; }
+                }
+              }
+              const crossSec = hookDurA + uFound * state.durationSec;
+              sfxEvents.push({ sec: crossSec, type: 'pop' });
+              if (state.speedRamp && st.action === 'pass') sfxEvents.push({ sec: crossSec + 0.25, type: 'turbo' });
+            });
+          }
+          audioBuffer = await soundEngine.renderOfflineAudio({
+            startSec,
+            lenSec,
+            profile: activeSoundProfile,
+            getSpeedAtSec: (absSec) => {
+              const dSec = absSec - hookDurA;
+              if (dSec < 0 || dSec > state.durationSec) return { spd: 0, isStopped: true };
+              const { speedFactor } = mapTimeToDistAndSpeed(dSec / state.durationSec);
+              return { spd: speedFactor, isStopped: speedFactor < 0.04 };
+            },
+            events: sfxEvents
+          });
+          if (audioBuffer) canEncodeAudio = true;
+        }
+      } catch {}
+    }
+
     try {
-      const muxer = new Mp4Muxer.Muxer({
+      const muxerOpts = {
         target: new Mp4Muxer.ArrayBufferTarget(),
         video: { codec: 'avc', width: outW, height: outH },
         fastStart: 'in-memory'
-      });
+      };
+      if (canEncodeAudio) {
+        muxerOpts.audio = { codec: 'aac', numberOfChannels: 2, sampleRate: 48000 };
+      }
+      const muxer = new Mp4Muxer.Muxer(muxerOpts);
       let failed = false;
       const encoder = new VideoEncoder({
         output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
@@ -3603,6 +3920,39 @@ STRICT RULES:
       } else if (!failed) {
         await encoder.flush();
         encoder.close();
+
+        if (canEncodeAudio && audioBuffer) {
+          try {
+            $('rec-text').textContent = 'Encoding Audio...';
+            const aEnc = new AudioEncoder({
+              output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
+              error: () => {}
+            });
+            aEnc.configure({ codec: 'mp4a.40.2', numberOfChannels: 2, sampleRate: 48000, bitrate: 128000 });
+            const ch0 = audioBuffer.getChannelData(0);
+            const ch1 = audioBuffer.getChannelData(1);
+            const chunkSize = 48000; // 1s chunks
+            for (let off = 0; off < audioBuffer.length; off += chunkSize) {
+              const len = Math.min(chunkSize, audioBuffer.length - off);
+              const planar = new Float32Array(len * 2);
+              planar.set(ch0.subarray(off, off + len), 0);
+              planar.set(ch1.subarray(off, off + len), len);
+              const ad = new AudioData({
+                format: 'f32-planar',
+                sampleRate: 48000,
+                numberOfFrames: len,
+                numberOfChannels: 2,
+                timestamp: Math.round((off / 48000) * 1_000_000),
+                data: planar
+              });
+              aEnc.encode(ad);
+              ad.close();
+            }
+            await aEnc.flush();
+            aEnc.close();
+          } catch {}
+        }
+
         muxer.finalize();
         downloadBlob(new Blob([muxer.target.buffer], { type: 'video/mp4' }), fileBase);
         $('exp-status').textContent = `✓ ${fps}fps MP4 डाउनलोड हो गया (${startSec}s → ${startSec + lenSec}s)!`;
@@ -3917,11 +4267,12 @@ STRICT RULES:
   $('btn-build').addEventListener('click', buildAndPlay);
   $('btn-play').addEventListener('click', () => {
     if (!state.routeTable) return;
-    if (elapsedSec >= getTotalTimelineSec()) { elapsedSec = 0; stopPassTimes = {}; }
+    if (elapsedSec >= getTotalTimelineSec()) { elapsedSec = 0; stopPassTimes = {}; lastCamBlockId = null; lastTurboStopId = null; }
     playing = !playing; lastTs = null;
     $('btn-play').textContent = playing ? '❚❚ Pause' : '▶ Play';
     syncInteractiveMarkers();
     if (playing) rafId = requestAnimationFrame(loop);
+    else soundEngine.stopEngine();
   });
   $('btn-replay').addEventListener('click', () => {
     if (!state.routeTable) return;
@@ -3995,6 +4346,62 @@ STRICT RULES:
     onToast: (msg) => toast(msg, 3400)
   });
   camDirector.bindEvents();
+
+  $('opt-sound-profile').addEventListener('change', (e) => {
+    state.soundProfile = e.target.value;
+    soundEngine.setEnabled(state.soundProfile !== 'off');
+  });
+  $('opt-sound-vol').addEventListener('input', (e) => {
+    const pct = Number(e.target.value);
+    state.soundVol = pct / 100;
+    $('val-sound-vol').textContent = `${pct}%`;
+    soundEngine.setVolume(state.soundVol);
+  });
+  $('opt-event-sfx').addEventListener('change', (e) => { state.eventSfx = e.target.checked; });
+  $('opt-env-mode').addEventListener('change', (e) => {
+    state.envMode = e.target.value;
+    if (state.routeTable && !playing && state.activeStep === 2) renderAtSec(elapsedSec, true, 0.033);
+  });
+  $('opt-speed-ramp').addEventListener('change', (e) => {
+    state.speedRamp = e.target.checked;
+    refreshSpeedProfile();
+  });
+  $('opt-stop-facts').addEventListener('change', (e) => {
+    state.showStopFacts = e.target.checked;
+    if (state.routeTable && !playing && state.activeStep === 2) renderAtSec(elapsedSec, true, 0.033);
+  });
+
+  // Smart Mode-Aware Autocomplete for Start & End (Stations / Airports / Places)
+  attachSmartSearch({
+    inputEl: $('start-input'),
+    listEl: $('start-suggest'),
+    getMode: () => state.routeMode,
+    onSelect: (it) => {
+      state.start.lat = it.lat;
+      state.start.lng = it.lng;
+      state.start.name = it.name.replace(/\s*\([A-Z]{2,4}\)$/, '');
+      $('start-input').value = `${it.lat.toFixed(5)}, ${it.lng.toFixed(5)}`;
+      $('start-name').value = state.start.name;
+      if (startMarker) startMarker.setLngLat([it.lng, it.lat]);
+      if (map) map.flyTo({ center: [it.lng, it.lat], zoom: Math.max(11, map.getZoom()), duration: 500 });
+      toast(`✓ Start set: ${it.name}`);
+    }
+  });
+  attachSmartSearch({
+    inputEl: $('end-input'),
+    listEl: $('end-suggest'),
+    getMode: () => state.routeMode,
+    onSelect: (it) => {
+      state.end.lat = it.lat;
+      state.end.lng = it.lng;
+      state.end.name = it.name.replace(/\s*\([A-Z]{2,4}\)$/, '');
+      $('end-input').value = `${it.lat.toFixed(5)}, ${it.lng.toFixed(5)}`;
+      $('end-name').value = state.end.name;
+      if (endMarker) endMarker.setLngLat([it.lng, it.lat]);
+      if (map) map.flyTo({ center: [it.lng, it.lat], zoom: Math.max(11, map.getZoom()), duration: 500 });
+      toast(`✓ End set: ${it.name}`);
+    }
+  });
 
   syncCompassControl();
   updateExportButtonLabel();

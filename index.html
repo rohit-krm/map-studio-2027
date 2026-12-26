@@ -256,7 +256,7 @@
               </label>
               <label id="hook-zoom-row" class="slider-row" style="justify-content:center;">
                 <span>Hook Zoom: <strong id="val-hook-zoom">16.6</strong></span>
-                <input id="opt-hook-zoom" type="range" min="14.0" max="18.0" step="0.2" value="16.6" />
+                <input id="opt-hook-zoom" type="range" min="2.0" max="18.0" step="0.2" value="16.6" />
               </label>
             </div>
             <label id="hook-sec-row" class="slider-row">
@@ -293,7 +293,7 @@
             <div class="grid-2">
               <label class="slider-row">
                 <span>Base Zoom: <strong id="val-zoom">14.2</strong></span>
-                <input id="opt-zoom" type="range" min="11" max="16.5" step="0.2" value="14.2" />
+                <input id="opt-zoom" type="range" min="2.0" max="18.0" step="0.2" value="14.2" />
               </label>
               <label class="slider-row">
                 <span>3D Tilt: <strong id="val-tilt">50°</strong></span>
@@ -303,7 +303,7 @@
             <div class="grid-2">
               <label class="slider-row">
                 <span>Route Duration: <strong id="val-duration">24s</strong></span>
-                <input id="opt-duration" type="range" min="10" max="90" step="1" value="24" />
+                <input id="opt-duration" type="range" min="1" max="300" step="1" value="24" />
               </label>
               <label class="slider-row">
                 <span>Car Position: <strong id="val-car-offset">62%</strong></span>
@@ -325,6 +325,42 @@
                 <input id="opt-compass" type="checkbox" checked disabled />
                 <span>🧭 N-E-S-W Compass</span>
               </label>
+            </div>
+            <hr class="sep" />
+            <div class="grid-2">
+              <label class="mini-label">🔊 Vehicle Sound Engine
+                <select id="opt-sound-profile">
+                  <option value="auto" selected>🔊 Auto (Mode ke hisaab se)</option>
+                  <option value="car">🚗 Car Engine + Gear</option>
+                  <option value="bike">🏍️ Bike Rev</option>
+                  <option value="horse">🐎 Horse Hoof-Beats</option>
+                  <option value="train">🚆 Train Chug + Clack + Horn</option>
+                  <option value="flight">✈️ Flight Jet Turbine</option>
+                  <option value="off">🔇 Mute / Sound OFF</option>
+                </select>
+              </label>
+              <label class="mini-label">🌦️ Environment Morphing
+                <select id="opt-env-mode">
+                  <option value="day" selected>☀️ Day (Clear)</option>
+                  <option value="night">🌙 Night + Glowing Headlights</option>
+                  <option value="snow">❄️ Snowfall Overlay</option>
+                  <option value="morph">✨ Auto Morph (Day → Night → Snow)</option>
+                </select>
+              </label>
+            </div>
+            <div class="grid-2" style="align-items:center;">
+              <label class="slider-row">
+                <span>Sound Vol: <strong id="val-sound-vol">72%</strong></span>
+                <input id="opt-sound-vol" type="range" min="0" max="100" step="5" value="72" />
+              </label>
+              <label class="check-row">
+                <input id="opt-event-sfx" type="checkbox" checked />
+                <span>⚡ Event SFX (Whoosh/Pop/Turbo)</span>
+              </label>
+            </div>
+            <div class="checks-2col">
+              <label class="check-row"><input id="opt-speed-ramp" type="checkbox" checked /><span>🚀 Stop Speed Ramping</span></label>
+              <label class="check-row"><input id="opt-stop-facts" type="checkbox" checked /><span>💡 Floating AI Fact Cards</span></label>
             </div>
           </div>
 
@@ -377,7 +413,7 @@
               </label>
               <label class="slider-row">
                 <span>End Zoom: <strong id="val-end-zoom">16.8</strong></span>
-                <input id="opt-end-zoom" type="range" min="13.5" max="18.0" step="0.2" value="16.8" />
+                <input id="opt-end-zoom" type="range" min="2.0" max="18.0" step="0.2" value="16.8" />
               </label>
               <label class="slider-row">
                 <span>End Santa: <strong id="val-end-santa">1.5x</strong></span>
@@ -422,9 +458,12 @@
           <div id="tab-route" class="tab-pane">
             <div class="pane-card">
               <label class="label">1. Initial Location (Start)</label>
-              <div class="row">
-                <input id="start-input" type="text" value="25.74944, 82.68494" placeholder="lat,lng या जगह का नाम..." />
-                <button id="btn-pick-start" class="btn-chip active">📍 Pick</button>
+              <div class="smart-wrap">
+                <div class="row">
+                  <input id="start-input" type="text" value="25.74944, 82.68494" autocomplete="off" placeholder="Station / Airport / Place search ya lat,lng..." />
+                  <button id="btn-pick-start" class="btn-chip active">📍 Pick</button>
+                </div>
+                <div id="start-suggest" class="smart-list hidden"></div>
               </div>
               <input id="start-name" type="text" value="जौनपुर शाही पुल" placeholder="Start नाम..." />
               <label class="btn-chip full-btn" style="cursor:pointer;">
@@ -435,9 +474,12 @@
 
             <div class="pane-card">
               <label class="label">2. Final Location (End)</label>
-              <div class="row">
-                <input id="end-input" type="text" value="25.96654, 82.65333" placeholder="lat,lng या जगह का नाम..." />
-                <button id="btn-pick-end" class="btn-chip">📍 Pick</button>
+              <div class="smart-wrap">
+                <div class="row">
+                  <input id="end-input" type="text" value="25.96654, 82.65333" autocomplete="off" placeholder="Station / Airport / Place search ya lat,lng..." />
+                  <button id="btn-pick-end" class="btn-chip">📍 Pick</button>
+                </div>
+                <div id="end-suggest" class="smart-list hidden"></div>
               </div>
               <input id="end-name" type="text" value="गुजर ताल, जौनपुर" placeholder="End नाम..." />
               <label class="btn-chip full-btn" style="cursor:pointer;">
@@ -574,17 +616,18 @@
               </div>
               <div class="grid-2">
                 <label class="mini-label">Start (sec)
-                  <input id="exp-start" type="number" min="0" max="110" step="1" value="0" />
+                  <input id="exp-start" type="number" min="0" max="330" step="1" value="0" />
                 </label>
                 <label class="mini-label">Length (sec)
-                  <input id="exp-length" type="number" min="2" max="110" step="1" value="31" />
+                  <input id="exp-length" type="number" min="1" max="330" step="1" value="31" />
                 </label>
               </div>
               <div class="row">
                 <button id="btn-export" class="btn-export" style="flex:1;" disabled>⬇ Export MP4</button>
                 <button id="btn-stop-export" class="btn-stop hidden">⛔ Stop</button>
               </div>
-              <small id="exp-status" class="hint">सीधे <strong>.mp4</strong> फ़ाइल डाउनलोड होगी।</small>
+              <small id="exp-ram-warn" class="hint hidden" style="color:#fde047;">⚠️ 60s+ video ke liye 30 FPS use karein ya 60s segments me export karein taaki browser RAM safe rahe.</small>
+              <small id="exp-status" class="hint">सीधे <strong>.mp4</strong> (Audio + Video) डाउनलोड होगी।</small>
             </div>
 
             <div class="pane-card">
@@ -636,6 +679,7 @@
             <div class="cam-head-right">
               <button id="btn-cam-add" type="button" class="btn-chip">+ Add Camera Block</button>
               <button id="btn-cam-auto" type="button" class="btn-chip cam-preset-btn">✨ Cinematic Auto</button>
+              <button id="btn-cam-cutaway" type="button" class="btn-chip cam-preset-btn">🎬 3.5s Auto-Dir</button>
               <button id="btn-cam-reels" type="button" class="btn-chip cam-preset-btn">⚡ Dynamic Reels</button>
             </div>
           </div>
