@@ -1369,25 +1369,21 @@ STRICT RULES:
   function applyRouteLayerStyle() {
     if (!map || !map.getLayer('route-shoulder')) return;
     if (state.routeMode === 'train') {
-      // Realistic Railway Track (Patri): gravel ballast + sleepers + steel rail + glowing progress
-      map.setPaintProperty('route-shoulder', 'line-color', '#475569');
-      map.setPaintProperty('route-shoulder', 'line-width', 14);
-      map.setPaintProperty('route-shoulder', 'line-opacity', 0.88);
-      map.setPaintProperty('route-asphalt', 'line-color', '#cbd5e1');
-      map.setPaintProperty('route-asphalt', 'line-width', 10);
-      map.setPaintProperty('route-asphalt', 'line-dasharray', [0.45, 0.9]);
-      map.setPaintProperty('route-dash', 'line-color', '#0f172a');
-      map.setPaintProperty('route-dash', 'line-width', 3.2);
-      map.setPaintProperty('route-dash', 'line-dasharray', [1, 0]);
-      map.setPaintProperty('route-done-line', 'line-color', '#facc15');
-      map.setPaintProperty('route-done-line', 'line-width', 4.5);
+      // Hide redundant MapLibre road layers so crisp Canvas railway patri renders cleanly & fast!
+      map.setPaintProperty('route-shoulder', 'line-opacity', 0);
+      map.setPaintProperty('route-asphalt', 'line-opacity', 0);
+      map.setPaintProperty('route-dash', 'line-opacity', 0);
+      map.setPaintProperty('route-done-line', 'line-opacity', 0);
     } else if (state.routeMode === 'flight') {
       // Sky Flight Path: soft shadow + glowing dashed cyan airway
       map.setPaintProperty('route-shoulder', 'line-color', '#0ea5e9');
       map.setPaintProperty('route-shoulder', 'line-width', 8);
       map.setPaintProperty('route-shoulder', 'line-opacity', 0.22);
       map.setPaintProperty('route-asphalt', 'line-color', '#38bdf8');
+      map.setPaintProperty('route-asphalt', 'line-opacity', 0.95);
       map.setPaintProperty('route-asphalt', 'line-width', 3.2);
+      map.setPaintProperty('route-dash', 'line-opacity', 0.85);
+      map.setPaintProperty('route-done-line', 'line-opacity', 0.85);
       map.setPaintProperty('route-asphalt', 'line-dasharray', [3, 3]);
       map.setPaintProperty('route-dash', 'line-color', '#ffffff');
       map.setPaintProperty('route-dash', 'line-width', 1.2);
@@ -1400,7 +1396,10 @@ STRICT RULES:
       map.setPaintProperty('route-shoulder', 'line-width', 13);
       map.setPaintProperty('route-shoulder', 'line-opacity', 0.9);
       map.setPaintProperty('route-asphalt', 'line-color', '#1e293b');
+      map.setPaintProperty('route-asphalt', 'line-opacity', 1);
       map.setPaintProperty('route-asphalt', 'line-width', 9.5);
+      map.setPaintProperty('route-dash', 'line-opacity', 0.85);
+      map.setPaintProperty('route-done-line', 'line-opacity', 0.72);
       map.setPaintProperty('route-asphalt', 'line-dasharray', [1, 0]);
       map.setPaintProperty('route-dash', 'line-color', '#f8fafc');
       map.setPaintProperty('route-dash', 'line-width', 1.8);
@@ -2150,7 +2149,15 @@ STRICT RULES:
     // 4. Mini Vehicle Icon on Progress Bar
     c.save();
     c.translate(carX, lineY - 2);
-    if (state.vehicle === 'runner' || state.vehicle === 'santa') {
+    if (state.routeMode === 'train' || state.vehicle === 'train') {
+      c.font = '13px sans-serif';
+      c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillText('🚆', 0, -2);
+    } else if (state.routeMode === 'flight' || state.vehicle === 'flight') {
+      c.font = '13px sans-serif';
+      c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillText('✈️', 0, -2);
+    } else if (state.vehicle === 'runner' || state.vehicle === 'santa') {
       c.font = '12.5px sans-serif';
       c.textAlign = 'center'; c.textBaseline = 'middle';
       c.fillText(state.vehicle === 'santa' ? '🎅' : '🏃', 0, -2);
@@ -2903,75 +2910,106 @@ STRICT RULES:
     c.fillStyle = '#22c55e'; c.beginPath(); c.arc(25.5, 6.5, 1.8, 0, Math.PI * 2); c.fill();
   }
 
-  // Realistic Railway Track (Ballast + Wooden Sleepers + Twin Steel Rails) drawn cleanly on Canvas
-  function drawRealisticRailwayTrack(c, w, h) {
+  // Ultra-Fast, Glitch-Free Realistic Railway Track (Clipped to Visible Window + Frustum Guard)
+  function drawRealisticRailwayTrack(c, w, h, curKm) {
     const tbl = state.routeTable;
     if (!tbl || state.routeMode !== 'train') return;
-    const coords = tbl.coords;
+    const { coords, cumKm, totalKm } = tbl;
     if (coords.length < 2) return;
 
-    // Project visible route polyline into screen points
-    const pts = [];
-    const stride = Math.max(1, Math.floor(coords.length / 240));
-    for (let i = 0; i < coords.length; i += stride) {
+    // Only project points within a zoom-scaled distance around curKm so behind-camera perspective NEVER glitches!
+    const viewSpanKm = Math.max(4, Math.min(totalKm, 22000 / Math.pow(2, smoothZoom)));
+    const minKm = Math.max(0, curKm - viewSpanKm * 0.42);
+    const maxKm = Math.min(totalKm, curKm + viewSpanKm * 1.35);
+
+    const startIdx = sampleAt(tbl, minKm).idx;
+    const endIdx = Math.min(coords.length - 1, sampleAt(tbl, maxKm).idx + 2);
+    const span = Math.max(1, endIdx - startIdx);
+    const stride = Math.max(1, Math.floor(span / 160));
+
+    const maxBound = Math.max(w, h) * 1.65;
+    const maxJump = Math.max(w, h) * 0.95;
+
+    // Split into clean, frustum-safe polylines (breaks on any behind-camera projection jump)
+    const chains = [];
+    let curChain = [];
+    for (let i = startIdx; i <= endIdx; i += stride) {
       const p = map.project(coords[i]);
-      pts.push(p);
+      const valid = Number.isFinite(p.x) && Number.isFinite(p.y) &&
+        p.x > -maxBound && p.x < w + maxBound && p.y > -maxBound && p.y < h + maxBound;
+      if (!valid) {
+        if (curChain.length >= 2) chains.push(curChain);
+        curChain = [];
+        continue;
+      }
+      if (curChain.length > 0) {
+        const prev = curChain[curChain.length - 1];
+        if (Math.hypot(p.x - prev.x, p.y - prev.y) > maxJump) {
+          if (curChain.length >= 2) chains.push(curChain);
+          curChain = [p];
+          continue;
+        }
+      }
+      curChain.push(p);
     }
-    const lastP = map.project(coords[coords.length - 1]);
-    pts.push(lastP);
+    if (curChain.length >= 2) chains.push(curChain);
+    if (!chains.length) return;
 
     c.save();
     c.lineCap = 'butt';
     c.lineJoin = 'round';
 
     // 1. Crushed stone ballast bed
-    c.strokeStyle = 'rgba(71, 85, 105, 0.72)';
+    c.strokeStyle = 'rgba(51, 65, 85, 0.78)';
     c.lineWidth = 14;
     c.beginPath();
-    pts.forEach((p, idx) => idx === 0 ? c.moveTo(p.x, p.y) : c.lineTo(p.x, p.y));
+    chains.forEach((pts) => {
+      pts.forEach((p, idx) => idx === 0 ? c.moveTo(p.x, p.y) : c.lineTo(p.x, p.y));
+    });
     c.stroke();
 
-    // 2. Cross wooden/concrete sleepers spaced every 7px along screen path
+    // 2. Wooden/concrete cross-sleepers spaced every 7px
     c.strokeStyle = '#78350f';
     c.lineWidth = 2.2;
-    let carry = 0;
-    for (let i = 1; i < pts.length; i++) {
-      const a = pts[i - 1], b = pts[i];
-      if ((a.x < -30 && b.x < -30) || (a.x > w + 30 && b.x > w + 30) || (a.y < -30 && b.y < -30) || (a.y > h + 30 && b.y > h + 30)) continue;
-      const segLen = Math.hypot(b.x - a.x, b.y - a.y);
-      if (segLen < 0.5) continue;
-      const ux = (b.x - a.x) / segLen;
-      const uy = (b.y - a.y) / segLen;
-      const nx = -uy * 5.6;
-      const ny = ux * 5.6;
-      let d = carry;
-      while (d <= segLen) {
-        const sx = a.x + ux * d;
-        const sy = a.y + uy * d;
-        c.beginPath();
-        c.moveTo(sx - nx, sy - ny);
-        c.lineTo(sx + nx, sy + ny);
-        c.stroke();
-        d += 7;
+    c.beginPath();
+    chains.forEach((pts) => {
+      let carry = 0;
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1], b = pts[i];
+        if ((a.x < -30 && b.x < -30) || (a.x > w + 30 && b.x > w + 30) || (a.y < -30 && b.y < -30) || (a.y > h + 30 && b.y > h + 30)) continue;
+        const segLen = Math.hypot(b.x - a.x, b.y - a.y);
+        if (segLen < 0.6) continue;
+        const ux = (b.x - a.x) / segLen, uy = (b.y - a.y) / segLen;
+        const nx = -uy * 5.6, ny = ux * 5.6;
+        let d = carry;
+        while (d <= segLen) {
+          const sx = a.x + ux * d, sy = a.y + uy * d;
+          c.moveTo(sx - nx, sy - ny);
+          c.lineTo(sx + nx, sy + ny);
+          d += 7;
+        }
+        carry = d - segLen;
       }
-      carry = d - segLen;
-    }
+    });
+    c.stroke();
 
-    // 3. Twin parallel metallic steel rails (offset ±3.2px from centerline)
+    // 3. Twin parallel metallic steel rails (±3.2px)
     [-3.2, 3.2].forEach((off) => {
       c.strokeStyle = '#e2e8f0';
       c.lineWidth = 1.6;
       c.beginPath();
-      for (let i = 0; i < pts.length; i++) {
-        const prev = pts[Math.max(0, i - 1)];
-        const next = pts[Math.min(pts.length - 1, i + 1)];
-        const dl = Math.hypot(next.x - prev.x, next.y - prev.y) || 1;
-        const nx = -(next.y - prev.y) / dl;
-        const ny = (next.x - prev.x) / dl;
-        const rx = pts[i].x + nx * off;
-        const ry = pts[i].y + ny * off;
-        if (i === 0) c.moveTo(rx, ry); else c.lineTo(rx, ry);
-      }
+      chains.forEach((pts) => {
+        for (let i = 0; i < pts.length; i++) {
+          const prev = pts[Math.max(0, i - 1)];
+          const next = pts[Math.min(pts.length - 1, i + 1)];
+          const dl = Math.hypot(next.x - prev.x, next.y - prev.y) || 1;
+          const nx = -(next.y - prev.y) / dl;
+          const ny = (next.x - prev.x) / dl;
+          const rx = pts[i].x + nx * off;
+          const ry = pts[i].y + ny * off;
+          if (i === 0) c.moveTo(rx, ry); else c.lineTo(rx, ry);
+        }
+      });
       c.stroke();
     });
     c.restore();
@@ -3277,7 +3315,7 @@ STRICT RULES:
 
     if (!isPipSwap) {
       if (state.routeMode === 'train') {
-        drawRealisticRailwayTrack(c, w, h);
+        drawRealisticRailwayTrack(c, w, h, curKm);
       }
       drawEnvironmentFx(c, w, h, driveFrac, carX, carY, ang, curSec);
       drawLandmarks(c, w, h, vehLat, vehLng, curSec);
@@ -4290,10 +4328,20 @@ STRICT RULES:
 
   function setRouteMode(mode) {
     state.routeMode = mode;
-    $('mode-road').classList.toggle('active', mode === 'road');
-    $('mode-train').classList.toggle('active', mode === 'train');
-    $('mode-flight').classList.toggle('active', mode === 'flight');
+    ['mode-road', 'mode2-road'].forEach((id) => $(id)?.classList.toggle('active', mode === 'road'));
+    ['mode-train', 'mode2-train'].forEach((id) => $(id)?.classList.toggle('active', mode === 'train'));
+    ['mode-flight', 'mode2-flight'].forEach((id) => $(id)?.classList.toggle('active', mode === 'flight'));
     $('train-coach-box').classList.toggle('hidden', mode !== 'train');
+
+    // Update Start & End search placeholders dynamically for clarity
+    const phStart = mode === 'train'
+      ? '🔍 Search Railway Station (e.g. JNU, Varanasi, LTT)...'
+      : (mode === 'flight' ? '🔍 Search Departure Airport (e.g. DEL, BOM, JFK)...' : '🔍 Search Start City, Bazaar or Place...');
+    const phEnd = mode === 'train'
+      ? '🔍 Search Destination Station (e.g. LTT, NDLS, BSB)...'
+      : (mode === 'flight' ? '🔍 Search Arrival Airport (e.g. LHR, DXB, BOM)...' : '🔍 Search Final City, Bazaar or Place...');
+    if ($('start-search')) $('start-search').placeholder = phStart;
+    if ($('end-search')) $('end-search').placeholder = phEnd;
 
     // Auto-switch vehicle icon unless user is using custom .GLB
     if (state.vehicle !== 'custom') {
@@ -4310,6 +4358,9 @@ STRICT RULES:
   $('mode-road').addEventListener('click', () => setRouteMode('road'));
   $('mode-train').addEventListener('click', () => setRouteMode('train'));
   $('mode-flight').addEventListener('click', () => setRouteMode('flight'));
+  $('mode2-road').addEventListener('click', () => setRouteMode('road'));
+  $('mode2-train').addEventListener('click', () => setRouteMode('train'));
+  $('mode2-flight').addEventListener('click', () => setRouteMode('flight'));
 
   $('opt-train-coaches').addEventListener('input', (e) => {
     state.trainCoaches = Number(e.target.value);
@@ -4371,15 +4422,16 @@ STRICT RULES:
     if (state.routeTable && !playing && state.activeStep === 2) renderAtSec(elapsedSec, true, 0.033);
   });
 
-  // Smart Mode-Aware Autocomplete for Start & End (Stations / Airports / Places)
+  // Smart Mode-Aware Autocomplete on Dedicated Search Bars (Stations / Airports / Places)
   attachSmartSearch({
-    inputEl: $('start-input'),
+    inputEl: $('start-search'),
     listEl: $('start-suggest'),
     getMode: () => state.routeMode,
     onSelect: (it) => {
       state.start.lat = it.lat;
       state.start.lng = it.lng;
       state.start.name = it.name.replace(/\s*\([A-Z]{2,4}\)$/, '');
+      $('start-search').value = it.name;
       $('start-input').value = `${it.lat.toFixed(5)}, ${it.lng.toFixed(5)}`;
       $('start-name').value = state.start.name;
       if (startMarker) startMarker.setLngLat([it.lng, it.lat]);
@@ -4388,18 +4440,39 @@ STRICT RULES:
     }
   });
   attachSmartSearch({
-    inputEl: $('end-input'),
+    inputEl: $('end-search'),
     listEl: $('end-suggest'),
     getMode: () => state.routeMode,
     onSelect: (it) => {
       state.end.lat = it.lat;
       state.end.lng = it.lng;
       state.end.name = it.name.replace(/\s*\([A-Z]{2,4}\)$/, '');
+      $('end-search').value = it.name;
       $('end-input').value = `${it.lat.toFixed(5)}, ${it.lng.toFixed(5)}`;
       $('end-name').value = state.end.name;
       if (endMarker) endMarker.setLngLat([it.lng, it.lat]);
       if (map) map.flyTo({ center: [it.lng, it.lat], zoom: Math.max(11, map.getZoom()), duration: 500 });
       toast(`✓ End set: ${it.name}`);
+    }
+  });
+
+  // Also allow pasting coordinates directly into start-input / end-input to update pins immediately!
+  $('start-input').addEventListener('change', (e) => {
+    const p = parseCoords(e.target.value);
+    if (p) {
+      state.start.lat = p.lat; state.start.lng = p.lng;
+      if (startMarker) startMarker.setLngLat([p.lng, p.lat]);
+      if (map) map.flyTo({ center: [p.lng, p.lat], zoom: Math.max(11, map.getZoom()), duration: 450 });
+      toast('✓ Start Exact Coordinates सेट हो गए!');
+    }
+  });
+  $('end-input').addEventListener('change', (e) => {
+    const p = parseCoords(e.target.value);
+    if (p) {
+      state.end.lat = p.lat; state.end.lng = p.lng;
+      if (endMarker) endMarker.setLngLat([p.lng, p.lat]);
+      if (map) map.flyTo({ center: [p.lng, p.lat], zoom: Math.max(11, map.getZoom()), duration: 450 });
+      toast('✓ End Exact Coordinates सेट हो गए!');
     }
   });
 

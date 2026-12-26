@@ -456,40 +456,65 @@
         <div class="tab-scroll">
           <!-- TAB 1: ROUTE -->
           <div id="tab-route" class="tab-pane">
+            <!-- Quick Mode Switcher right inside Step 2 for instant workflow -->
+            <div class="pane-card pane-cyan" style="padding:7px 9px;">
+              <div class="seg-3" style="margin-top:0;">
+                <button id="mode2-road" type="button" class="seg-btn active">🚗 Road</button>
+                <button id="mode2-train" type="button" class="seg-btn">🚆 Train</button>
+                <button id="mode2-flight" type="button" class="seg-btn">✈️ Flight</button>
+              </div>
+            </div>
+
             <div class="pane-card">
-              <label class="label">1. Initial Location (Start)</label>
+              <div class="row-between">
+                <label class="label">1. Initial Location (Start)</label>
+                <button id="btn-pick-start" class="btn-chip active">📍 Map Pick</button>
+              </div>
               <div class="smart-wrap">
-                <div class="row">
-                  <input id="start-input" type="text" value="25.74944, 82.68494" autocomplete="off" placeholder="Station / Airport / Place search ya lat,lng..." />
-                  <button id="btn-pick-start" class="btn-chip active">📍 Pick</button>
-                </div>
+                <input id="start-search" class="search-inp" type="text" autocomplete="off" placeholder="🔍 Search Start Place / City..." />
                 <div id="start-suggest" class="smart-list hidden"></div>
               </div>
-              <input id="start-name" type="text" value="जौनपुर शाही पुल" placeholder="Start नाम..." />
+              <div class="grid-2">
+                <label class="mini-label">Display Name
+                  <input id="start-name" type="text" value="जौनपुर शाही पुल" placeholder="Start नाम..." />
+                </label>
+                <label class="mini-label">Exact Lat, Lng
+                  <input id="start-input" class="lm-coords" type="text" value="25.74944, 82.68494" placeholder="lat, lng" />
+                </label>
+              </div>
               <label class="btn-chip full-btn" style="cursor:pointer;">
-                🖼️ Start Photo Pin लगाएँ (Optional)
+                🖼️ Start Photo Pin (Optional)
                 <input id="start-pin-img" type="file" accept="image/*" class="hidden" />
               </label>
             </div>
 
             <div class="pane-card">
-              <label class="label">2. Final Location (End)</label>
+              <div class="row-between">
+                <label class="label">2. Final Location (End)</label>
+                <button id="btn-pick-end" class="btn-chip">📍 Map Pick</button>
+              </div>
               <div class="smart-wrap">
-                <div class="row">
-                  <input id="end-input" type="text" value="25.96654, 82.65333" autocomplete="off" placeholder="Station / Airport / Place search ya lat,lng..." />
-                  <button id="btn-pick-end" class="btn-chip">📍 Pick</button>
-                </div>
+                <input id="end-search" class="search-inp" type="text" autocomplete="off" placeholder="🔍 Search Final Place / City..." />
                 <div id="end-suggest" class="smart-list hidden"></div>
               </div>
-              <input id="end-name" type="text" value="गुजर ताल, जौनपुर" placeholder="End नाम..." />
-              <label class="btn-chip full-btn" style="cursor:pointer;">
-                🖼️ End Photo Pin लगाएँ (Optional)
-                <input id="end-pin-img" type="file" accept="image/*" class="hidden" />
-              </label>
-              <label class="slider-row">
-                <span>Photo Pin Size: <strong id="val-pin-size">1.0x</strong></span>
-                <input id="opt-pin-size" type="range" min="0.7" max="1.8" step="0.1" value="1.0" />
-              </label>
+              <div class="grid-2">
+                <label class="mini-label">Display Name
+                  <input id="end-name" type="text" value="गुजर ताल, जौनपुर" placeholder="End नाम..." />
+                </label>
+                <label class="mini-label">Exact Lat, Lng
+                  <input id="end-input" class="lm-coords" type="text" value="25.96654, 82.65333" placeholder="lat, lng" />
+                </label>
+              </div>
+              <div class="row-between" style="gap:8px;">
+                <label class="btn-chip" style="cursor:pointer; flex:1; text-align:center;">
+                  🖼️ End Photo Pin
+                  <input id="end-pin-img" type="file" accept="image/*" class="hidden" />
+                </label>
+                <label class="slider-row" style="flex:1.1;">
+                  <span>Pin Size: <strong id="val-pin-size">1.0x</strong></span>
+                  <input id="opt-pin-size" type="range" min="0.7" max="1.8" step="0.1" value="1.0" />
+                </label>
+              </div>
             </div>
 
             <div class="pane-card pane-gold">
