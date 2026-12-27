@@ -38,8 +38,8 @@ import { attachSmartSearch } from './smartSearch.js';
     soundVol: 0.72,
     eventSfx: true,
     envMode: 'day',            // 'day'|'night'|'snow'|'morph'
-    speedRamp: true,
-    showStopFacts: true,
+    speedRamp: false,
+    showStopFacts: false,
 
     // Gemini AI Local Config
     geminiKey: localStorage.getItem('mapstudio_gemini_key') || '',
@@ -100,7 +100,7 @@ import { attachSmartSearch } from './smartSearch.js';
     lmVis: 'always',
     lmRadiusKm: 2.5,
 
-    dynamicZoom: true,
+    dynamicZoom: false,
     zoom: 14.2,
     tilt: 50,
     carSize: 1.2,
@@ -166,6 +166,9 @@ import { attachSmartSearch } from './smartSearch.js';
   let lastEndPinRect = null;
   let lastKidsRect = null;
   let lastFlagRect = null;
+  let lastTimelineMediaRects = [];
+  let lastTimelineTextRects = [];
+  let dragItemRef = null;
   const soundEngine = createSoundEngine();
   let lastCamBlockId = null;
   let lastTurboStopId = null;
@@ -624,9 +627,9 @@ import { attachSmartSearch } from './smartSearch.js';
   }
 
   function buildSpeedCurve(table) {
-    const N = 260;
+    const N = 320;
     const weights = new Float64Array(N + 1);
-    const pickupFrac = state.slowStart ? Math.min(0.28, state.pickupSec / Math.max(1, state.durationSec)) : 0;
+    const pickupFrac = state.slowStart ? Math.min(0.24, state.pickupSec / Math.max(1, state.durationSec)) : 0;
 
     for (let i = 0; i <= N; i++) {
       const u = i / N;
@@ -637,22 +640,22 @@ import { attachSmartSearch } from './smartSearch.js';
         spd *= 0.22 + 0.78 * (0.5 - 0.5 * Math.cos(p * Math.PI));
       }
 
-      if (state.turnSlow && u > 0.90) {
-        const p = (1 - u) / 0.10;
-        spd *= 0.12 + 0.88 * Math.sin(p * (Math.PI / 2));
+      if (state.turnSlow && u > 0.92) {
+        const p = (1 - u) / 0.08;
+        spd *= 0.14 + 0.86 * Math.sin(p * (Math.PI / 2));
       }
 
       if (state.turnSlow && table && table.turns.length) {
         const approxKm = u * table.totalKm;
         for (const t of table.turns) {
           const d = approxKm - t.km;
-          if (d >= -0.75 && d <= 0) {
-            const p = 1 - Math.abs(d) / 0.75;
-            spd *= Math.max(0.38, 1 - Math.sin(p * Math.PI * 0.5) * (0.28 + 0.32 * t.sev));
+          if (d >= -0.65 && d <= 0) {
+            const p = 1 - Math.abs(d) / 0.65;
+            spd *= Math.max(0.42, 1 - Math.sin(p * Math.PI * 0.5) * (0.24 + 0.28 * t.sev));
             break;
-          } else if (d > 0 && d <= 0.25) {
-            const p = d / 0.25;
-            spd *= Math.max(0.38, 1 - (1 - p) * (0.28 + 0.32 * t.sev));
+          } else if (d > 0 && d <= 0.22) {
+            const p = d / 0.22;
+            spd *= Math.max(0.42, 1 - (1 - p) * (0.24 + 0.28 * t.sev));
             break;
           }
         }
@@ -660,30 +663,40 @@ import { attachSmartSearch } from './smartSearch.js';
 
       if (table && state.stops.length) {
         const approxKm = u * table.totalKm;
-        const zoneScale = Math.max(0.6, Math.min(3.5, table.totalKm * 0.035));
+        const preSlow = Math.min(0.45, Math.max(0.18, table.totalKm * 0.025));
+        const postSlow = Math.min(0.28, Math.max(0.12, table.totalKm * 0.015));
+
         for (const st of state.stops) {
           const d = approxKm - st.km;
-          if (st.action === 'slow' || st.action === 'halt') {
-            const preZone = (st.action === 'halt' ? 0.95 : 0.80) * zoneScale;
-            const postZone = 0.32 * zoneScale;
-            const minSpd = st.action === 'halt' ? 0.04 : 0.34;
-            if (d >= -preZone && d <= 0) {
-              const p = 1 - Math.abs(d) / preZone;
-              spd *= 1 - (1 - minSpd) * (0.5 - 0.5 * Math.cos(p * Math.PI));
-            } else if (d > 0 && d <= postZone) {
-              const p = d / postZone;
-              spd *= minSpd + (1 - minSpd) * (0.5 - 0.5 * Math.cos(p * Math.PI));
+          if (st.action === 'slow') {
+            // Gradual slow-down right into exact stop position, then smooth recovery
+            if (d >= -preSlow && d <= 0) {
+              const p = 1 - Math.abs(d) / preSlow;
+              spd *= 1 - 0.72 * (0.5 - 0.5 * Math.cos(p * Math.PI));
+            } else if (d > 0 && d <= postSlow) {
+              const p = d / postSlow;
+              spd *= 0.28 + 0.72 * (0.5 - 0.5 * Math.cos(p * Math.PI));
+            }
+          } else if (st.action === 'halt') {
+            // Smooth brake right into the EXACT stop position (dwell plateau added below)
+            const preHalt = Math.min(0.38, Math.max(0.15, table.totalKm * 0.02));
+            if (d >= -preHalt && d <= 0) {
+              const p = 1 - Math.abs(d) / preHalt;
+              spd *= 1 - 0.88 * (0.5 - 0.5 * Math.cos(p * Math.PI));
+            } else if (d > 0 && d <= postSlow) {
+              const p = d / postSlow;
+              spd *= 0.14 + 0.86 * (0.5 - 0.5 * Math.cos(p * Math.PI));
             }
           } else if (state.speedRamp) {
-            // Viral Speed Ramping: cinematic slow-mo approaching stop -> Turbo Boost after passing!
-            const preZone = 0.65 * zoneScale;
-            const boostZone = 0.95 * zoneScale;
+            const zoneScale = Math.max(0.6, Math.min(3.0, table.totalKm * 0.03));
+            const preZone = 0.55 * zoneScale;
+            const boostZone = 0.85 * zoneScale;
             if (d >= -preZone && d <= 0) {
               const p = 1 - Math.abs(d) / preZone;
-              spd *= 1 - 0.58 * (0.5 - 0.5 * Math.cos(p * Math.PI));
+              spd *= 1 - 0.52 * (0.5 - 0.5 * Math.cos(p * Math.PI));
             } else if (d > 0 && d <= boostZone) {
               const p = d / boostZone;
-              spd *= 1 + 0.62 * Math.sin(p * Math.PI);
+              spd *= 1 + 0.55 * Math.sin(p * Math.PI);
             }
           }
         }
@@ -692,15 +705,59 @@ import { attachSmartSearch } from './smartSearch.js';
         const approxSec = getHookDurationSec() + u * state.durationSec;
         spd *= camDirector.getSpeedMultiplierAt(approxSec);
       }
-      weights[i] = Math.max(0.03, spd);
+      weights[i] = Math.max(0.06, spd);
     }
 
-    const cum = new Float64Array(N + 1);
-    cum[0] = 0;
-    for (let i = 1; i <= N; i++) cum[i] = cum[i - 1] + (weights[i - 1] + weights[i]) * 0.5;
-    const sum = cum[N] || 1;
-    for (let i = 0; i <= N; i++) cum[i] /= sum;
-    return { cum, weights };
+    // Build base normalized distance curve
+    const baseCum = new Float64Array(N + 1);
+    baseCum[0] = 0;
+    for (let i = 1; i <= N; i++) baseCum[i] = baseCum[i - 1] + (weights[i - 1] + weights[i]) * 0.5;
+    const sum = baseCum[N] || 1;
+    for (let i = 0; i <= N; i++) baseCum[i] /= sum;
+
+    // Insert exact-location HALT dwell plateaus right AT st.km so vehicle stops AT the stop, never before it!
+    const haltStops = (table && state.stops.length)
+      ? state.stops.filter((s) => s.action === 'halt').slice().sort((a, b) => a.km - b.km)
+      : [];
+    if (!haltStops.length) {
+      return { cum: baseCum, weights };
+    }
+
+    const dwellSec = Math.min(1.4, Math.max(0.8, state.durationSec * 0.045));
+    const dwellSlots = Math.max(6, Math.round((dwellSec / Math.max(1, state.durationSec)) * N));
+    const haltFracs = haltStops.map((s) => Math.max(0.02, Math.min(0.98, s.km / Math.max(0.05, table.totalKm))));
+
+    const extCum = [];
+    const extW = [];
+    let hIdx = 0;
+    for (let i = 0; i <= N; i++) {
+      const f = baseCum[i];
+      while (hIdx < haltFracs.length && f >= haltFracs[hIdx]) {
+        const hf = haltFracs[hIdx];
+        for (let d = 0; d < dwellSlots; d++) {
+          extCum.push(hf);
+          extW.push(0); // Exact 0 speed right at st.km!
+        }
+        hIdx++;
+      }
+      extCum.push(f);
+      extW.push(weights[i]);
+    }
+
+    return { cum: Float64Array.from(extCum), weights: Float64Array.from(extW) };
+  }
+
+  function estimateStopTimeSec(km) {
+    if (!state.routeTable) return getHookDurationSec();
+    const targetFrac = Math.max(0, Math.min(1, km / Math.max(0.05, state.routeTable.totalKm)));
+    const cum = state.routeTable.speedProfile?.cum;
+    let uFound = targetFrac;
+    if (cum && cum.length > 1) {
+      for (let i = 0; i < cum.length; i++) {
+        if (cum[i] >= targetFrac) { uFound = i / (cum.length - 1); break; }
+      }
+    }
+    return Number((getHookDurationSec() + uFound * state.durationSec).toFixed(1));
   }
 
   function mapTimeToDistAndSpeed(u) {
@@ -913,6 +970,74 @@ import { attachSmartSearch } from './smartSearch.js';
     return verified.slice(0, 45).map((item, idx) => ({ source_id: idx + 1, ...item }));
   }
 
+  async function geocodePlaceNearRoute(queryName, table) {
+    // Compute route bounding box with small padding
+    let minLat = Infinity, maxLat = -Infinity, minLng = Infinity, maxLng = -Infinity;
+    for (let i = 0; i < table.coords.length; i += Math.max(1, Math.floor(table.coords.length / 80))) {
+      const [lng, lat] = table.coords[i];
+      if (lat < minLat) minLat = lat;
+      if (lat > maxLat) maxLat = lat;
+      if (lng < minLng) minLng = lng;
+      if (lng > maxLng) maxLng = lng;
+    }
+    const pad = Math.max(0.08, Math.min(0.45, table.totalKm * 0.004));
+    const vbox = `${(minLng - pad).toFixed(4)},${(maxLat + pad).toFixed(4)},${(maxLng + pad).toFixed(4)},${(minLat - pad).toFixed(4)}`;
+    const midLat = (minLat + maxLat) / 2;
+    const midLng = (minLng + maxLng) / 2;
+    const cc = (state.region === 'india_hi' || state.region === 'india_en') ? 'in'
+      : (state.region === 'us_en' ? 'us' : (state.region === 'uk_en' ? 'gb' : ''));
+    const ccParam = cc ? `&countrycodes=${cc}` : '';
+
+    // Try 1: Nominatim strictly bounded to the route corridor viewbox
+    const tries = [
+      `https://nominatim.openstreetmap.org/search?format=json&limit=5&bounded=1&viewbox=${vbox}${ccParam}&q=${encodeURIComponent(queryName)}`,
+      `https://nominatim.openstreetmap.org/search?format=json&limit=5&viewbox=${vbox}${ccParam}&q=${encodeURIComponent(queryName)}`
+    ];
+    for (const url of tries) {
+      try {
+        const r = await fetch(url);
+        if (r.ok) {
+          const arr = await r.json();
+          if (Array.isArray(arr) && arr.length) {
+            // Pick candidate closest to the actual route!
+            let best = null, bestPerp = Infinity;
+            for (const item of arr) {
+              const lat = Number(item.lat), lng = Number(item.lon);
+              if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+              const km = findNearestKmOnRoute(table, lat, lng);
+              const sn = sampleAt(table, km);
+              const perp = haversineKm(lat, lng, sn.lat, sn.lng);
+              if (perp < bestPerp) { bestPerp = perp; best = { lat: sn.lat, lng: sn.lng, km, perp }; }
+            }
+            if (best && best.perp <= Math.max(8, table.totalKm * 0.25)) return best;
+          }
+        }
+      } catch {}
+    }
+
+    // Try 2: Photon biased to route midpoint
+    try {
+      const pUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(queryName)}&lat=${midLat.toFixed(4)}&lon=${midLng.toFixed(4)}&limit=5`;
+      const r = await fetch(pUrl);
+      if (r.ok) {
+        const d = await r.json();
+        let best = null, bestPerp = Infinity;
+        for (const f of (d.features || [])) {
+          const c = f.geometry?.coordinates || [];
+          const lat = Number(c[1]), lng = Number(c[0]);
+          if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+          const km = findNearestKmOnRoute(table, lat, lng);
+          const sn = sampleAt(table, km);
+          const perp = haversineKm(lat, lng, sn.lat, sn.lng);
+          if (perp < bestPerp) { bestPerp = perp; best = { lat: sn.lat, lng: sn.lng, km, perp }; }
+        }
+        if (best && best.perp <= Math.max(10, table.totalKm * 0.30)) return best;
+      }
+    } catch {}
+
+    return null;
+  }
+
   async function generateStopsWithGemini() {
     const apiKey = (state.geminiKey || '').trim();
     if (!apiKey) {
@@ -932,20 +1057,131 @@ import { attachSmartSearch } from './smartSearch.js';
         : 'Select 4 most recognizable towns, bazaars, or landmarks evenly spaced along this route.');
     const defColor = $('ai-stop-color').value || 'yellow';
     const model = (state.geminiModel || 'gemini-2.5-flash').trim();
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
     const btn = $('btn-ai-gen-stops');
     btn.disabled = true;
-    btn.textContent = '⏳ रास्ता स्कैन...';
-    $('ai-stop-status').textContent = '🔍 Step 1/2: असली रोड पाथ पर मौजूद बाज़ार व जगहें खोजी जा रही हैं...';
+    btn.textContent = '⏳ AI पढ़ रहा...';
+    $('ai-stop-status').textContent = '🤖 Step 1/2: आपके प्रॉम्प्ट को समझा जा रहा है...';
+
+    const langInstruction = state.lang === 'hi'
+      ? 'Write display_name in clean Hindi (Devanagari) unless user asks for English.'
+      : 'Write display_name in crisp English.';
 
     try {
+      // Phase A: Ask Gemini if user explicitly named specific stops/places!
+      const parsePrompt = `You are a route-stop parser for MapStudio.
+Route Start: "${state.start.name}" (${state.start.lat.toFixed(4)}, ${state.start.lng.toFixed(4)})
+Route End: "${state.end.name}" (${state.end.lat.toFixed(4)}, ${state.end.lng.toFixed(4)})
+Region: ${state.region}
+Language rule: ${langInstruction}
+User Input: "${userPrompt}"
+
+Did the user name specific places/landmarks/chaurahas/bazaars/stations to mark on the route?
+Return ONLY valid JSON:
+{
+  "mode": "explicit" or "auto",
+  "places": [
+    {
+      "search_query": "Clean English searchable place name + nearby city/district for OpenStreetMap",
+      "display_name": "Clean short signboard name in requested language",
+      "action": "pass"
+    }
+  ]
+}
+Rules:
+- If user listed specific place names (even with spelling mistakes like 'laalabazar', 'sikrara charaha', 'balaji madir', 'fatehganj'), set mode="explicit" and include EVERY named place in order with corrected search_query (include city/district like Jaunpur if obvious from Start/End) and clean display_name.
+- action MUST be "pass" unless user explicitly said "halt/rukna" ("halt") or "slow" ("slow").
+- If user only gave a generic request like "add 4 famous stops", set mode="auto" and places=[].`;
+
+      const pRes = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: parsePrompt }] }],
+          generationConfig: { responseMimeType: 'application/json', temperature: 0.1 }
+        })
+      });
+      if (!pRes.ok) {
+        const errData = await pRes.json().catch(() => ({}));
+        throw new Error(errData?.error?.message || `HTTP ${pRes.status}`);
+      }
+      const pData = await pRes.json();
+      const pRaw = (pData?.candidates?.[0]?.content?.parts?.[0]?.text || '').replace(/```json/gi, '').replace(/```/g, '').trim();
+      const intent = JSON.parse(pRaw);
+
+      const allowedActions = new Set(['pass', 'slow', 'halt']);
+      const newStops = [];
+
+      if (intent?.mode === 'explicit' && Array.isArray(intent.places) && intent.places.length > 0) {
+        // ---- EXPLICIT USER-NAMED PLACES MODE: Geocode every single requested stop on the route! ----
+        btn.textContent = '⏳ लोकेशन खोज...';
+        let foundCount = 0;
+        const totalReq = intent.places.length;
+
+        for (let i = 0; i < totalReq; i++) {
+          const pl = intent.places[i];
+          $('ai-stop-status').textContent = `📍 (${i + 1}/${totalReq}) "${pl.display_name || pl.search_query}" की सटीक लोकेशन खोजी जा रही है...`;
+          const geo = await geocodePlaceNearRoute(pl.search_query || pl.display_name, state.routeTable);
+          if (geo) {
+            foundCount++;
+            newStops.push({
+              id: `s_${Date.now()}_${i}`,
+              name: String(pl.display_name || pl.search_query).trim(),
+              fact: '',
+              km: geo.km,
+              lat: geo.lat,
+              lng: geo.lng,
+              color: defColor,
+              confetti: true,
+              action: allowedActions.has(pl.action) ? pl.action : 'pass',
+              prop: null,
+              propSize: 1.5,
+              propTriggerKm: 1.0
+            });
+          } else {
+            // Even if OSM misses a tiny local chauraha, place it proportionally along the user's sequence so user can 1-click Pick/Drag it!
+            const estKm = Number((((i + 1) / (totalReq + 1)) * state.routeTable.totalKm).toFixed(2));
+            const sn = sampleAt(state.routeTable, estKm);
+            newStops.push({
+              id: `s_${Date.now()}_${i}`,
+              name: String(pl.display_name || pl.search_query).trim(),
+              fact: '',
+              km: estKm,
+              lat: sn.lat,
+              lng: sn.lng,
+              color: defColor,
+              confetti: true,
+              action: allowedActions.has(pl.action) ? pl.action : 'pass',
+              prop: null,
+              propSize: 1.5,
+              propTriggerKm: 1.0
+            });
+          }
+          await new Promise((r) => setTimeout(r, 260));
+        }
+
+        newStops.sort((a, b) => a.km - b.km);
+        state.stops = newStops;
+        refreshSpeedProfile();
+        renderStopsList();
+        syncInteractiveMarkers();
+        if (!playing) renderAtSec(elapsedSec, true, 0.033);
+        $('ai-stop-status').textContent = `✓ आपके बताए ${newStops.length} स्टॉप्स (${foundCount} सटीक मैप-लोकेटेड) क्रम से लग गए!`;
+        toast(`✨ ${newStops.length} स्टॉप्स सही क्रम में सेट हो गए!`);
+        return;
+      }
+
+      // ---- AUTO-DISCOVERY MODE (User didn't list exact names) ----
+      btn.textContent = '⏳ रास्ता स्कैन...';
+      $('ai-stop-status').textContent = '🔍 Step 1/2: असली रोड पाथ पर मौजूद बाज़ार व जगहें खोजी जा रही हैं...';
       const verifiedPlaces = await fetchRealPlacesAlongRoute(state.routeTable);
       if (!verifiedPlaces.length) {
-        throw new Error('इस रास्ते पर कोई verified जगह नहीं मिली — कृपया मैनुअल स्टॉप जोड़ें।');
+        throw new Error('इस रास्ते पर कोई verified जगह नहीं मिली — कृपया नाम लिखकर AI से लगवाएँ या मैनुअल जोड़ें।');
       }
 
       btn.textContent = '⏳ AI चुन रहा...';
-      $('ai-stop-status').textContent = `🤖 Step 2/2: ${verifiedPlaces.length} असली जगहें मिलीं! Gemini बेस्ट स्टॉप्स चुन रहा है...`;
+      $('ai-stop-status').textContent = `🤖 Step 2/2: ${verifiedPlaces.length} असली जगहें मिलीं! बेस्ट स्टॉप्स चुने जा रहे हैं...`;
 
       const compactList = verifiedPlaces.map((p) => ({
         source_id: p.source_id,
@@ -956,33 +1192,25 @@ import { attachSmartSearch } from './smartSearch.js';
         km: p.km
       }));
 
-      const langInstruction = state.lang === 'hi'
-        ? 'Write display_name in clean Hindi (Devanagari) unless the user explicitly asks for English.'
-        : 'Write display_name in crisp English.';
-
       const sysPrompt = `You are a strict route-stop selector for MapStudio.
 Route Start: "${state.start.name}"
 Route End: "${state.end.name}"
-Total Distance: ${state.routeTable.totalKm.toFixed(1)} km (${(state.routeTable.totalKm * KM_TO_MI).toFixed(1)} miles)
-Default board color: "${defColor}" (allowed: "green","yellow","blue","red","pill")
+Default board color: "${defColor}"
 Language rule: ${langInstruction}
 
-VERIFIED_ON_ROUTE_PLACES (100% real places physically located along this exact road, ordered from Start to End):
+VERIFIED_ON_ROUTE_PLACES:
 ${JSON.stringify(compactList)}
 
 User Request: "${userPrompt}"
 
-Return ONLY a valid JSON array (no markdown fences) selecting stops ONLY from VERIFIED_ON_ROUTE_PLACES:
+Return ONLY a valid JSON array selecting stops ONLY from VERIFIED_ON_ROUTE_PLACES:
 [
-  { "source_id": 3, "display_name": "Short Clean Name", "fact": "Short 4-7 word viral/interesting fact about this place", "color": "${defColor}", "confetti": true, "action": "pass" }
+  { "source_id": 3, "display_name": "Short Clean Name", "color": "${defColor}", "confetti": true, "action": "pass" }
 ]
-STRICT RULES:
-1. Every item MUST have a valid "source_id" from VERIFIED_ON_ROUTE_PLACES.
-2. NEVER invent, guess, or add any place that is not in VERIFIED_ON_ROUTE_PLACES.
-3. ALWAYS pick high-popularity, locally famous towns, bazaars, chaurahas, or railway stations (high 'popularity' score) that daily commuters actually know. NEVER pick random schools, colleges, or obscure tiny settlements. Space stops evenly.
-4. action must be "pass", "slow", or "halt".`;
+Rules:
+1. Pick high-popularity towns, bazaars, stations evenly spaced from Start to End.
+2. Default action MUST be "pass" unless user explicitly requested halt or slow.`;
 
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -996,17 +1224,14 @@ STRICT RULES:
         throw new Error(errData?.error?.message || `HTTP ${res.status}`);
       }
       const data = await res.json();
-      const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-      const cleaned = rawText.replace(/```json/gi, '').replace(/```/g, '').trim();
-      const parsed = JSON.parse(cleaned);
+      const rawText = (data?.candidates?.[0]?.content?.parts?.[0]?.text || '').replace(/```json/gi, '').replace(/```/g, '').trim();
+      const parsed = JSON.parse(rawText);
       if (!Array.isArray(parsed) || !parsed.length) throw new Error('Empty AI selection');
 
       const byId = new Map(verifiedPlaces.map((p) => [p.source_id, p]));
       const allowedColors = new Set(['green', 'yellow', 'blue', 'red', 'pill']);
-      const allowedActions = new Set(['pass', 'slow', 'halt']);
       const usedIds = new Set();
 
-      const newStops = [];
       parsed.forEach((item, idx) => {
         const src = byId.get(Number(item.source_id));
         if (!src || usedIds.has(src.source_id)) return;
@@ -1014,7 +1239,7 @@ STRICT RULES:
         newStops.push({
           id: `s_${Date.now()}_${idx}`,
           name: String(item.display_name || (state.lang === 'hi' && src.name_hi ? src.name_hi : src.name)).trim(),
-          fact: String(item.fact || '').trim(),
+          fact: '',
           km: src.km,
           lat: src.lat,
           lng: src.lng,
@@ -1027,7 +1252,7 @@ STRICT RULES:
         });
       });
 
-      if (!newStops.length) throw new Error('AI ने कोई valid on-route ID नहीं चुनी — दोबारा कोशिश करें।');
+      if (!newStops.length) throw new Error('AI ने कोई valid stop नहीं चुना — दोबारा कोशिश करें।');
       newStops.sort((a, b) => a.km - b.km);
 
       state.stops = newStops;
@@ -1036,8 +1261,8 @@ STRICT RULES:
       syncInteractiveMarkers();
       if (!playing) renderAtSec(elapsedSec, true, 0.033);
 
-      $('ai-stop-status').textContent = `✓ ${verifiedPlaces.length} असली जगहों में से ${newStops.length} सटीक स्टॉप्स सेट हो गए!`;
-      toast(`✨ ${newStops.length} 100% असली ऑन-रूट स्टॉप्स सेट हो गए!`);
+      $('ai-stop-status').textContent = `✓ ${verifiedPlaces.length} असली जगहों में से ${newStops.length} सटीक स्टॉप्स क्रम से सेट हो गए!`;
+      toast(`✨ ${newStops.length} सटीक ऑन-रूट स्टॉप्स सेट हो गए!`);
     } catch (err) {
       $('ai-stop-status').textContent = `❌ AI Error: ${err.message}`;
       toast(`AI Error: ${err.message}`, 4200);
@@ -1572,12 +1797,17 @@ STRICT RULES:
 
   // ---- UPGRADED: Stops List with Per-Stop .GLB Prop + Trigger + Coords + Pick ----
   function renderStopsList() {
+    // Always keep stops ordered from Start to End so the first stop on the route is ALWAYS #1 at the top!
+    state.stops.sort((a, b) => (a.km || 0) - (b.km || 0));
     const list = $('stops-list');
     list.innerHTML = '';
     const maxKm = state.routeTable ? state.routeTable.totalKm : 35;
     const uLbl = unitLabel();
 
     state.stops.forEach((st, idx) => {
+      const linkedMed = (typeof camDirector !== 'undefined')
+        ? camDirector.state.mediaBlocks.find((m) => m.stopId === st.id)
+        : null;
       const coordVal = (Number.isFinite(st.lat) && Number.isFinite(st.lng))
         ? `${st.lat.toFixed(5)}, ${st.lng.toFixed(5)}`
         : '';
@@ -1614,10 +1844,19 @@ STRICT RULES:
             <span>🎉 Confetti</span>
           </label>
           <select class="st-action" title="स्टॉप पर स्पीड">
-            <option value="pass" ${st.action === 'pass' ? 'selected' : ''}>Normal Pass</option>
-            <option value="slow" ${st.action === 'slow' ? 'selected' : ''}>Slow Before Stop</option>
-            <option value="halt" ${st.action === 'halt' ? 'selected' : ''}>Halt Before Stop</option>
+            <option value="pass" ${st.action === 'pass' ? 'selected' : ''}>Normal Pass (Default)</option>
+            <option value="slow" ${st.action === 'slow' ? 'selected' : ''}>Slow Down (धीरे होकर जाए)</option>
+            <option value="halt" ${st.action === 'halt' ? 'selected' : ''}>Halt at Stop (ठीक स्टॉप पर रुके)</option>
           </select>
+        </div>
+        <div class="prop-row" style="border-color:rgba(249,115,22,0.42); background:rgba(249,115,22,0.06);">
+          <div class="row-between">
+            <label class="btn-chip" style="cursor:pointer; border-color:var(--orange); color:#fdba74;">
+              🖼️ ${linkedMed ? '✓ ' + linkedMed.label.slice(0, 14) : '+ Stop Image / Video'}
+              <input type="file" class="st-media-file hidden" accept="image/*,video/*" />
+            </label>
+            ${linkedMed ? '<button class="btn-x st-media-clear" title="Stop Image हटाएँ">✕ Img</button>' : '<span class="hint">Timeline Media Layer में जुड़ेगी</span>'}
+          </div>
         </div>
         <div class="prop-row">
           <div class="row-between">
@@ -1625,7 +1864,7 @@ STRICT RULES:
               🧊 ${st.prop ? st.prop.name.slice(0, 14) : '+ Stop .GLB Prop'}
               <input type="file" class="st-prop-file hidden" accept=".glb,.gltf,model/gltf-binary,model/gltf+json,image/png,image/webp,image/gif" />
             </label>
-            ${st.prop ? '<button class="btn-x st-prop-clear">✕ Prop</button>' : '<span class="hint">क्रॉस करने पर 3D Prop चलेगा</span>'}
+            ${st.prop ? '<button class="btn-x st-prop-clear">✕ Prop</button>' : '<span class="hint">3D Prop (Optional)</span>'}
           </div>
           ${st.prop ? `
           <div class="grid-2" style="align-items:center;">
@@ -1646,6 +1885,7 @@ STRICT RULES:
       });
 
       div.querySelector('.btn-x').addEventListener('click', () => {
+        if (typeof camDirector !== 'undefined') camDirector.removeStopMedia(st.id);
         state.stops.splice(idx, 1);
         refreshSpeedProfile();
         renderStopsList();
@@ -1702,6 +1942,29 @@ STRICT RULES:
         st.action = e.target.value;
         refreshSpeedProfile();
       });
+
+      div.querySelector('.st-media-file').addEventListener('change', (e) => {
+        const f = e.target.files?.[0];
+        if (!f) return;
+        const stopSec = estimateStopTimeSec(st.km);
+        const startAt = Math.max(0, stopSec - 0.8);
+        camDirector.addOrUpdateStopMedia({
+          stopId: st.id,
+          label: st.name || f.name.slice(0, 16),
+          startSec: startAt,
+          durationSec: 3.2,
+          file: f
+        });
+        renderStopsList();
+        toast(`✓ "${st.name}" की Image Timeline में जुड़ गई — Preview में Drag करके सेट करें!`);
+      });
+      const stMedClr = div.querySelector('.st-media-clear');
+      if (stMedClr) {
+        stMedClr.addEventListener('click', () => {
+          camDirector.removeStopMedia(st.id);
+          renderStopsList();
+        });
+      }
 
       div.querySelector('.st-prop-file').addEventListener('change', (e) => {
         const f = e.target.files?.[0];
@@ -3437,9 +3700,78 @@ STRICT RULES:
     const topBottomY = drawTopDistanceBar(c, w, curKm, totalKm, driveFrac);
     drawCountryFlagOverlay(c, w, h, topBottomY, curSec);
     drawStopFactCard(c, w, h, topBottomY, curSec);
+
+    // ---- Draw Multi-Layer Studio Timeline Overlays (Media Images/Videos + Custom Text) ----
+    lastTimelineMediaRects = [];
+    lastTimelineTextRects = [];
+    if (typeof camDirector !== 'undefined') {
+      const activeMed = camDirector.getActiveMediaAt(curSec);
+      activeMed.forEach((m) => {
+        const el = m.videoEl || m.imgEl;
+        if (!el) return;
+        const iw = el.videoWidth || el.naturalWidth || el.width;
+        const ih = el.videoHeight || el.naturalHeight || el.height;
+        if (!iw || !ih) return;
+        const localSec = curSec - m.start;
+        const fade = Math.min(1, localSec / 0.22, Math.max(0, (m.duration - localSec) / 0.22));
+        const cw = Math.round(w * ((m.sizePct || 56) / 100));
+        const ch = Math.min(Math.round(h * 0.58), Math.round(cw * Math.max(0.45, Math.min(1.4, ih / Math.max(1, iw)))));
+        const cx = Math.max(6, Math.min(w - cw - 6, Math.round(w * ((m.xPct || 50) / 100) - cw / 2)));
+        const cy = Math.max(8, Math.min(h - ch - 8, Math.round(h * ((m.yPct || 30) / 100) - ch / 2)));
+        lastTimelineMediaRects.push({ item: m, cx, cy, cw, ch });
+
+        c.save();
+        c.globalAlpha = Math.max(0, Math.min(1, fade));
+        c.shadowColor = 'rgba(0,0,0,0.68)'; c.shadowBlur = 16;
+        c.fillStyle = '#090d16';
+        c.beginPath(); c.roundRect(cx, cy, cw, ch, 12); c.fill();
+        c.shadowBlur = 0;
+        c.save();
+        c.beginPath(); c.roundRect(cx, cy, cw, ch, 12); c.clip();
+        const sc = Math.max(cw / iw, ch / ih);
+        c.drawImage(el, cx + (cw - iw * sc) / 2, cy + (ch - ih * sc) / 2, iw * sc, ih * sc);
+        c.restore();
+        const isSel = !exporting && camDirector.state.selectedLayer === 'media' && camDirector.state.selectedId === m.id;
+        c.strokeStyle = isSel ? '#ffffff' : '#f97316';
+        c.lineWidth = isSel ? 2.8 : 2.0;
+        c.beginPath(); c.roundRect(cx, cy, cw, ch, 12); c.stroke();
+        c.restore();
+      });
+
+      const activeTxt = camDirector.getActiveTextsAt(curSec);
+      activeTxt.forEach((t) => {
+        const localSec = curSec - t.start;
+        const fade = Math.min(1, localSec / 0.2, Math.max(0, (t.duration - localSec) / 0.2));
+        const fs = Math.max(10, Math.min(30, t.fontSize || 15));
+        c.save();
+        c.globalAlpha = Math.max(0, Math.min(1, fade));
+        c.font = `800 ${fs}px "Noto Sans Devanagari", "Poppins", "Inter", sans-serif`;
+        const tw = Math.min(w - 36, c.measureText(t.text).width);
+        const bw = tw + 24;
+        const bh = fs + 16;
+        const cx = Math.max(8, Math.min(w - bw - 8, Math.round(w * ((t.xPct || 50) / 100) - bw / 2)));
+        const cy = Math.max(10, Math.min(h - bh - 10, Math.round(h * ((t.yPct || 75) / 100) - bh / 2)));
+        lastTimelineTextRects.push({ item: t, cx, cy, cw: bw, ch: bh });
+
+        if (t.bgStyle === 'pill' || t.bgStyle === 'gold') {
+          c.fillStyle = t.bgStyle === 'gold' ? 'rgba(24, 16, 4, 0.90)' : 'rgba(9, 13, 22, 0.86)';
+          c.strokeStyle = t.bgStyle === 'gold' ? '#facc15' : 'rgba(0, 229, 255, 0.55)';
+          c.lineWidth = 1.6;
+          c.beginPath(); c.roundRect(cx, cy, bw, bh, 10); c.fill(); c.stroke();
+        } else {
+          c.lineWidth = 4; c.strokeStyle = 'rgba(0,0,0,0.88)'; c.lineJoin = 'round';
+          c.textAlign = 'center'; c.textBaseline = 'middle';
+          c.strokeText(t.text, cx + bw / 2, cy + bh / 2, w - 32);
+        }
+        c.fillStyle = t.color || '#fef08a';
+        c.textAlign = 'center'; c.textBaseline = 'middle';
+        c.fillText(t.text, cx + bw / 2, cy + bh / 2, w - 32);
+        c.restore();
+      });
+    }
     drawEndSummaryCard(c, w, h, endHoldFrac, totalKm);
 
-    if (!exporting && (lastClipRect || lastSummaryRect || lastKidsRect)) {
+    if (!exporting && (lastClipRect || lastSummaryRect || lastKidsRect || lastTimelineMediaRects.length || lastTimelineTextRects.length)) {
       $('drag-pill').classList.remove('hidden');
     } else {
       $('drag-pill').classList.add('hidden');
@@ -3513,7 +3845,28 @@ STRICT RULES:
     const kZoom = 1 - Math.exp(-3.4 * dtHint);
     const kBear = 1 - Math.exp(-2.0 * dtHint);
 
-    const targetZoom = getDynamicZoom(km, activeClip, isEndHold, endHoldFrac, hookFx);
+    // Smooth gentle focus on upcoming Stop Banner when approaching a stop!
+    let focusLng = s.lng;
+    let focusLat = s.lat;
+    let stopZoomBoost = 0;
+    if (!isHook && !isEndHold && state.stops.length) {
+      const approachKm = Math.min(0.65, Math.max(0.22, tbl.totalKm * 0.03));
+      for (const st of state.stops) {
+        const aheadKm = st.km - km;
+        if (aheadKm >= -0.10 && aheadKm <= approachKm) {
+          const prox = aheadKm >= 0 ? (1 - aheadKm / approachKm) : (1 - Math.abs(aheadKm) / 0.10);
+          const bell = 0.5 - 0.5 * Math.cos(Math.max(0, Math.min(1, prox)) * Math.PI);
+          const stLat = Number.isFinite(st.lat) ? st.lat : sampleAt(tbl, st.km).lat;
+          const stLng = Number.isFinite(st.lng) ? st.lng : sampleAt(tbl, st.km).lng;
+          focusLng = s.lng + (stLng - s.lng) * (0.22 * bell);
+          focusLat = s.lat + (stLat - s.lat) * (0.22 * bell);
+          stopZoomBoost = Math.max(stopZoomBoost, 0.45 * bell);
+          break;
+        }
+      }
+    }
+
+    const targetZoom = Math.min(18.0, getDynamicZoom(km, activeClip, isEndHold, endHoldFrac, hookFx) + stopZoomBoost);
     smoothZoom = (instant || isHook || isEndHold) ? targetZoom : smoothZoom + (targetZoom - smoothZoom) * kZoom;
 
     const targetTilt = Math.min(75, state.tilt + (hookFx.active ? hookFx.tiltAdd : 0));
@@ -3522,7 +3875,7 @@ STRICT RULES:
     const targetBearing = state.cameraMode === 'north' ? 0 : getLookAheadBearing(tbl, km);
     smoothBearing = instant ? targetBearing : lerpAngle(smoothBearing, targetBearing, kBear);
 
-    // Non-destructive Cinematic Camera Director override (when OFF, returns null => 100% identical to before)
+    // Non-destructive Cinematic Camera Director override (when OFF, returns null => 100% steady camera!)
     const dirCam = camDirector.evaluate(sec, state.zoom, state.tilt, targetBearing);
     if (dirCam) {
       smoothZoom = dirCam.zoom;
@@ -3538,7 +3891,7 @@ STRICT RULES:
     const shiftDownPx = Math.round(vh * ((state.carOffsetPct - 50) / 100));
 
     map.jumpTo({
-      center: [s.lng, s.lat],
+      center: [focusLng, focusLat],
       zoom: smoothZoom,
       pitch: smoothTilt,
       bearing: smoothBearing,
@@ -3625,6 +3978,33 @@ STRICT RULES:
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
 
+    // Check Timeline Text & Media overlays first so user can drag them effortlessly to exact position!
+    for (let i = lastTimelineTextRects.length - 1; i >= 0; i--) {
+      const r = lastTimelineTextRects[i];
+      if (hitTest(r, mx, my)) {
+        dragTarget = 'tlText';
+        dragItemRef = r.item;
+        camDirector.state.selectedLayer = 'text';
+        camDirector.state.selectedId = r.item.id;
+        camDirector.renderUI();
+        dragOffsetX = mx - (r.cx + r.cw / 2);
+        dragOffsetY = my - (r.cy + r.ch / 2);
+        e.stopPropagation(); e.preventDefault(); return;
+      }
+    }
+    for (let i = lastTimelineMediaRects.length - 1; i >= 0; i--) {
+      const r = lastTimelineMediaRects[i];
+      if (hitTest(r, mx, my)) {
+        dragTarget = 'tlMedia';
+        dragItemRef = r.item;
+        camDirector.state.selectedLayer = 'media';
+        camDirector.state.selectedId = r.item.id;
+        camDirector.renderUI();
+        dragOffsetX = mx - (r.cx + r.cw / 2);
+        dragOffsetY = my - (r.cy + r.ch / 2);
+        e.stopPropagation(); e.preventDefault(); return;
+      }
+    }
     if (hitTest(lastSummaryRect, mx, my)) {
       dragTarget = 'summary';
       dragOffsetX = mx - (lastSummaryRect.cx + lastSummaryRect.cw / 2);
@@ -3671,7 +4051,13 @@ STRICT RULES:
     const rect = canvas.getBoundingClientRect();
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
-    if (dragTarget === 'summary') {
+    if (dragTarget === 'tlMedia' && dragItemRef) {
+      dragItemRef.xPct = Math.max(8, Math.min(92, ((mx - dragOffsetX) / rect.width) * 100));
+      dragItemRef.yPct = Math.max(8, Math.min(92, ((my - dragOffsetY) / rect.height) * 100));
+    } else if (dragTarget === 'tlText' && dragItemRef) {
+      dragItemRef.xPct = Math.max(8, Math.min(92, ((mx - dragOffsetX) / rect.width) * 100));
+      dragItemRef.yPct = Math.max(8, Math.min(92, ((my - dragOffsetY) / rect.height) * 100));
+    } else if (dragTarget === 'summary') {
       state.summaryXPct = Math.max(15, Math.min(85, ((mx - dragOffsetX) / rect.width) * 100));
       state.summaryYPct = Math.max(15, Math.min(88, ((my - dragOffsetY) / rect.height) * 100));
     } else if (dragTarget === 'clip' && lastClipRect) {
@@ -3692,7 +4078,7 @@ STRICT RULES:
     }
     renderAtSec(elapsedSec, true, 0.016);
   });
-  window.addEventListener('mouseup', () => { dragTarget = null; });
+  window.addEventListener('mouseup', () => { dragTarget = null; dragItemRef = null; });
 
   function refreshSpeedProfile() {
     if (state.routeTable) state.routeTable.speedProfile = buildSpeedCurve(state.routeTable);
@@ -3931,6 +4317,9 @@ STRICT RULES:
         const preInfo = (curSec >= hookDur && driveSec <= state.durationSec) ? findActiveClip(preKm) : { clip: null, clipLocalSec: 0 };
         if (preInfo?.clip?.videoEl && preInfo.clipLocalSec <= (preInfo.clip.mediaDurSec || 999)) {
           await seekVideoExact(preInfo.clip.videoEl, preInfo.clipLocalSec);
+        }
+        for (const tm of camDirector.getActiveMediaAt(curSec)) {
+          if (tm.videoEl) await seekVideoExact(tm.videoEl, Math.max(0, curSec - tm.start));
         }
 
         renderAtSec(curSec, i === 0, dtStep);
@@ -4272,6 +4661,7 @@ STRICT RULES:
     state.stops.push({
       id: `s_${Date.now()}`,
       name: `${state.lang === 'hi' ? 'स्टॉप' : 'Stop'} ${state.stops.length + 1}`,
+      fact: '',
       km, lat, lng,
       color: $('ai-stop-color').value || 'yellow',
       confetti: true,
@@ -4427,6 +4817,7 @@ STRICT RULES:
     inputEl: $('start-search'),
     listEl: $('start-suggest'),
     getMode: () => state.routeMode,
+    getRegion: () => state.region,
     onSelect: (it) => {
       state.start.lat = it.lat;
       state.start.lng = it.lng;
@@ -4443,6 +4834,7 @@ STRICT RULES:
     inputEl: $('end-search'),
     listEl: $('end-suggest'),
     getMode: () => state.routeMode,
+    getRegion: () => state.region,
     onSelect: (it) => {
       state.end.lat = it.lat;
       state.end.lng = it.lng;

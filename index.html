@@ -310,25 +310,8 @@
                 <input id="opt-car-offset" type="range" min="50" max="74" step="2" value="62" />
               </label>
             </div>
-            <div class="checks-2col">
-              <label class="check-row"><input id="opt-top-bar" type="checkbox" checked /><span>📍 Top Road Header</span></label>
-              <label class="check-row"><input id="opt-dyn-zoom" type="checkbox" checked /><span>🔍 Dynamic Zoom</span></label>
-              <label class="check-row"><input id="opt-slow-start" type="checkbox" checked /><span>🐢 Slow Pickup</span></label>
-              <label class="check-row"><input id="opt-turn-slow" type="checkbox" checked /><span>🛑 Turn Brake</span></label>
-            </div>
-            <div class="grid-2" style="align-items:center;">
-              <label id="pickup-row" class="slider-row">
-                <span>Pickup Time: <strong id="val-pickup">1.5s</strong></span>
-                <input id="opt-pickup" type="range" min="0" max="4" step="0.5" value="1.5" />
-              </label>
-              <label id="compass-row" class="check-row disabled-row">
-                <input id="opt-compass" type="checkbox" checked disabled />
-                <span>🧭 N-E-S-W Compass</span>
-              </label>
-            </div>
-            <hr class="sep" />
             <div class="grid-2">
-              <label class="mini-label">🔊 Vehicle Sound Engine
+              <label class="mini-label">🔊 Vehicle Sound
                 <select id="opt-sound-profile">
                   <option value="auto" selected>🔊 Auto (Mode ke hisaab se)</option>
                   <option value="car">🚗 Car Engine + Gear</option>
@@ -339,29 +322,48 @@
                   <option value="off">🔇 Mute / Sound OFF</option>
                 </select>
               </label>
-              <label class="mini-label">🌦️ Environment Morphing
+              <label class="mini-label">🌦️ Environment
                 <select id="opt-env-mode">
                   <option value="day" selected>☀️ Day (Clear)</option>
-                  <option value="night">🌙 Night + Glowing Headlights</option>
-                  <option value="snow">❄️ Snowfall Overlay</option>
-                  <option value="morph">✨ Auto Morph (Day → Night → Snow)</option>
+                  <option value="night">🌙 Night + Headlights</option>
+                  <option value="snow">❄️ Snowfall</option>
+                  <option value="morph">✨ Auto Morph (Day→Night→Snow)</option>
                 </select>
               </label>
             </div>
-            <div class="grid-2" style="align-items:center;">
-              <label class="slider-row">
-                <span>Sound Vol: <strong id="val-sound-vol">72%</strong></span>
-                <input id="opt-sound-vol" type="range" min="0" max="100" step="5" value="72" />
-              </label>
-              <label class="check-row">
-                <input id="opt-event-sfx" type="checkbox" checked />
-                <span>⚡ Event SFX (Whoosh/Pop/Turbo)</span>
-              </label>
-            </div>
-            <div class="checks-2col">
-              <label class="check-row"><input id="opt-speed-ramp" type="checkbox" checked /><span>🚀 Stop Speed Ramping</span></label>
-              <label class="check-row"><input id="opt-stop-facts" type="checkbox" checked /><span>💡 Floating AI Fact Cards</span></label>
-            </div>
+            <details class="adv-acc">
+              <summary>⚙️ Advanced Camera &amp; Sound Options</summary>
+              <div class="adv-body">
+                <div class="checks-2col">
+                  <label class="check-row"><input id="opt-top-bar" type="checkbox" checked /><span>📍 Top Road Header</span></label>
+                  <label class="check-row"><input id="opt-dyn-zoom" type="checkbox" /><span>🔍 Dynamic Turn Zoom</span></label>
+                  <label class="check-row"><input id="opt-slow-start" type="checkbox" checked /><span>🐢 Slow Pickup</span></label>
+                  <label class="check-row"><input id="opt-turn-slow" type="checkbox" checked /><span>🛑 Turn Brake</span></label>
+                  <label class="check-row"><input id="opt-speed-ramp" type="checkbox" /><span>🚀 Stop Turbo Ramp</span></label>
+                  <label class="check-row"><input id="opt-stop-facts" type="checkbox" /><span>💡 Stop Fact Pop-ups</span></label>
+                </div>
+                <div class="grid-2" style="align-items:center;">
+                  <label id="pickup-row" class="slider-row">
+                    <span>Pickup Time: <strong id="val-pickup">1.5s</strong></span>
+                    <input id="opt-pickup" type="range" min="0" max="4" step="0.5" value="1.5" />
+                  </label>
+                  <label id="compass-row" class="check-row disabled-row">
+                    <input id="opt-compass" type="checkbox" checked disabled />
+                    <span>🧭 N-E-S-W Compass</span>
+                  </label>
+                </div>
+                <div class="grid-2" style="align-items:center;">
+                  <label class="slider-row">
+                    <span>Sound Vol: <strong id="val-sound-vol">72%</strong></span>
+                    <input id="opt-sound-vol" type="range" min="0" max="100" step="5" value="72" />
+                  </label>
+                  <label class="check-row">
+                    <input id="opt-event-sfx" type="checkbox" checked />
+                    <span>⚡ Event SFX (Whoosh/Pop)</span>
+                  </label>
+                </div>
+              </div>
+            </details>
           </div>
 
           <!-- Card 4: End Finale, Happy Kids 3D & Confetti -->
@@ -688,50 +690,75 @@
             <span class="dot"></span> <span id="rec-text">Exporting...</span>
           </div>
         </div>
-        <!-- Collapsible Cinematic Camera Timeline Editor (Non-Destructive) -->
+        <!-- Collapsible Multi-Layer NLE Studio Timeline (Camera + Media/Images + Text) -->
         <div id="cam-timeline-panel" class="cam-panel">
           <div class="cam-head">
             <div class="cam-head-left">
-              <button id="btn-cam-collapse" type="button" class="btn-cam-toggle" title="Expand / Collapse Camera Timeline">
-                <span>🎬 Camera Timeline</span>
+              <button id="btn-cam-collapse" type="button" class="btn-cam-toggle" title="Expand / Collapse Studio Timeline">
+                <span>🎬 Studio Timeline</span>
                 <span id="cam-collapse-arrow">▴</span>
               </button>
-              <label class="cam-switch">
+              <label class="cam-switch" title="OFF = 100% Steady Camera (No extra movement)">
                 <input id="opt-cam-director" type="checkbox" />
                 <span>Camera Director</span>
               </label>
             </div>
             <div class="cam-head-right">
-              <button id="btn-cam-add" type="button" class="btn-chip">+ Add Camera Block</button>
-              <button id="btn-cam-auto" type="button" class="btn-chip cam-preset-btn">✨ Cinematic Auto</button>
-              <button id="btn-cam-cutaway" type="button" class="btn-chip cam-preset-btn">🎬 3.5s Auto-Dir</button>
-              <button id="btn-cam-reels" type="button" class="btn-chip cam-preset-btn">⚡ Dynamic Reels</button>
+              <label class="btn-chip" style="cursor:pointer; border-color:var(--orange); color:#fdba74;">
+                🖼️ + Image
+                <input id="tl-add-image-file" type="file" accept="image/*,video/*" class="hidden" />
+              </label>
+              <button id="btn-tl-add-text" type="button" class="btn-chip" style="border-color:var(--green); color:#86efac;">📝 + Text</button>
+              <button id="btn-cam-add" type="button" class="btn-chip">+ Cam</button>
+              <button id="btn-cam-auto" type="button" class="btn-chip cam-preset-btn">✨ Auto Cam</button>
+              <button id="btn-cam-cutaway" type="button" class="btn-chip cam-preset-btn">🎬 3.5s</button>
+              <button id="btn-cam-reels" type="button" class="btn-chip cam-preset-btn">⚡ Reels</button>
             </div>
           </div>
 
           <div id="cam-timeline-body" class="cam-body hidden">
             <div class="cam-ai-bar">
-              <input id="cam-ai-prompt" type="text" placeholder="🤖 AI Director को बोलें: जैसे '0–40% fast 1.6x, मोड़ पर slow + close zoom, आखिरी में gentle orbit'" />
+              <input id="cam-ai-prompt" type="text" placeholder="🤖 AI Camera Director: जैसे '0–40% fast, मोड़ पर slow + close zoom, last में gentle orbit'" />
               <button id="btn-cam-ai" type="button" class="btn-ai">✨ AI Fit</button>
             </div>
-            <div id="cam-ruler" class="cam-ruler" title="Click or drag to scrub timeline"></div>
-            <div id="cam-blocks-track" class="cam-track">
-              <span class="cam-empty-hint">Blocks को Drag करके आगे-पीछे करें और किनारों से Stretch/Resize करें</span>
-              <div id="cam-playhead" class="cam-playhead"></div>
+
+            <div class="tl-ruler-row">
+              <span class="tl-lbl">Time</span>
+              <div id="cam-ruler" class="cam-ruler" title="Click or drag to scrub timeline"></div>
             </div>
 
-            <!-- Slim Selected-Block Inspector -->
+            <!-- Layer 1: Camera -->
+            <div id="cam-layer-row" class="tl-layer-row">
+              <span class="tl-lbl">🎥 Cam</span>
+              <div id="cam-blocks-track" class="cam-track">
+                <span class="cam-empty-hint">Camera Director OFF = 100% Steady Camera</span>
+                <div id="cam-playhead" class="cam-playhead"></div>
+              </div>
+            </div>
+
+            <!-- Layer 2: Stop Images / Media -->
+            <div class="tl-layer-row">
+              <span class="tl-lbl">🖼️ Media</span>
+              <div id="media-blocks-track" class="cam-track">
+                <span class="cam-empty-hint">Stop में Image अपलोड करें या ऊपर "+ Image" दबाएँ — Drag से टाइम सेट करें</span>
+                <div id="media-playhead" class="cam-playhead"></div>
+              </div>
+            </div>
+
+            <!-- Layer 3: Text Captions -->
+            <div class="tl-layer-row">
+              <span class="tl-lbl">📝 Text</span>
+              <div id="text-blocks-track" class="cam-track">
+                <span class="cam-empty-hint">"+ Text" दबाकर टेक्स्ट जोड़ें — Preview में Drag करके पोज़ीशन सेट करें</span>
+                <div id="text-playhead" class="cam-playhead"></div>
+              </div>
+            </div>
+
+            <!-- Inspector 1: Camera Block -->
             <div id="cam-inspector" class="cam-inspector hidden">
-              <label class="cam-ins-field">
-                <span>Start (s)</span>
-                <input id="cam-ins-start" type="number" step="0.5" min="0" />
-              </label>
-              <label class="cam-ins-field">
-                <span>Dur (s)</span>
-                <input id="cam-ins-dur" type="number" step="0.5" min="0.8" />
-              </label>
-              <label class="cam-ins-field cam-ins-wide">
-                <span>Angle Preset</span>
+              <label class="cam-ins-field"><span>Start (s)</span><input id="cam-ins-start" type="number" step="0.5" min="0" /></label>
+              <label class="cam-ins-field"><span>Dur (s)</span><input id="cam-ins-dur" type="number" step="0.5" min="0.8" /></label>
+              <label class="cam-ins-field cam-ins-wide"><span>Angle Preset</span>
                 <select id="cam-ins-preset">
                   <option value="follow_close">Smooth Follow</option>
                   <option value="wide_overview">High Overview</option>
@@ -741,30 +768,37 @@
                   <option value="fly_ahead">Fly-Ahead</option>
                 </select>
               </label>
-              <label class="cam-ins-field cam-ins-slider">
-                <span>Speed <strong id="cam-ins-speed-val">1.0x</strong></span>
-                <input id="cam-ins-speed" type="range" min="0.4" max="2.4" step="0.1" value="1.0" />
-              </label>
-              <label class="cam-ins-field cam-ins-slider">
-                <span>Zoom <strong id="cam-ins-zoom-val">+0.0</strong></span>
-                <input id="cam-ins-zoom" type="range" min="-2.5" max="2.5" step="0.1" value="0" />
-              </label>
-              <label class="cam-ins-field cam-ins-slider">
-                <span>Pitch <strong id="cam-ins-pitch-val">48°</strong></span>
-                <input id="cam-ins-pitch" type="range" min="0" max="75" step="1" value="48" />
-              </label>
-              <label class="cam-ins-field cam-ins-slider">
-                <span>Bearing <strong id="cam-ins-bearing-val">0°</strong></span>
-                <input id="cam-ins-bearing" type="range" min="-180" max="180" step="5" value="0" />
-              </label>
-              <label class="cam-ins-field cam-ins-wide">
-                <span>Transition</span>
-                <select id="cam-ins-trans">
-                  <option value="smooth">Smooth Ease</option>
-                  <option value="cut">Hard Cut</option>
-                </select>
+              <label class="cam-ins-field cam-ins-slider"><span>Speed <strong id="cam-ins-speed-val">1.0x</strong></span><input id="cam-ins-speed" type="range" min="0.4" max="2.4" step="0.1" value="1.0" /></label>
+              <label class="cam-ins-field cam-ins-slider"><span>Zoom <strong id="cam-ins-zoom-val">+0.0</strong></span><input id="cam-ins-zoom" type="range" min="-2.5" max="2.5" step="0.1" value="0" /></label>
+              <label class="cam-ins-field cam-ins-slider"><span>Pitch <strong id="cam-ins-pitch-val">48°</strong></span><input id="cam-ins-pitch" type="range" min="0" max="75" step="1" value="48" /></label>
+              <label class="cam-ins-field cam-ins-slider"><span>Bearing <strong id="cam-ins-bearing-val">0°</strong></span><input id="cam-ins-bearing" type="range" min="-180" max="180" step="5" value="0" /></label>
+              <label class="cam-ins-field cam-ins-wide"><span>Transition</span>
+                <select id="cam-ins-trans"><option value="smooth">Smooth Ease</option><option value="cut">Hard Cut</option></select>
               </label>
               <button id="btn-cam-del" type="button" class="btn-x" title="Delete Camera Block">✕</button>
+            </div>
+
+            <!-- Inspector 2: Media (Image / Video) Block -->
+            <div id="media-inspector" class="cam-inspector hidden">
+              <label class="cam-ins-field"><span>Start (s)</span><input id="med-ins-start" type="number" step="0.2" min="0" /></label>
+              <label class="cam-ins-field"><span>Dur (s)</span><input id="med-ins-dur" type="number" step="0.2" min="0.5" /></label>
+              <label class="cam-ins-field cam-ins-slider"><span>Size <strong id="med-ins-size-val">56%</strong></span><input id="med-ins-size" type="range" min="20" max="95" step="2" value="56" /></label>
+              <button id="btn-med-center" type="button" class="btn-chip">◎ Center</button>
+              <span class="hint" style="flex:1;">✋ Preview में इमेज को माउस से ड्रैग करके सही जगह सेट करें</span>
+              <button id="btn-med-del" type="button" class="btn-x" title="Delete Media Block">✕</button>
+            </div>
+
+            <!-- Inspector 3: Text Block -->
+            <div id="text-inspector" class="cam-inspector hidden">
+              <label class="cam-ins-field"><span>Start (s)</span><input id="txt-ins-start" type="number" step="0.2" min="0" /></label>
+              <label class="cam-ins-field"><span>Dur (s)</span><input id="txt-ins-dur" type="number" step="0.2" min="0.5" /></label>
+              <label class="cam-ins-field" style="width:160px;"><span>Text</span><input id="txt-ins-content" type="text" placeholder="टेक्स्ट लिखें..." /></label>
+              <label class="cam-ins-field cam-ins-slider"><span>Font <strong id="txt-ins-size-val">15px</strong></span><input id="txt-ins-size" type="range" min="10" max="28" step="1" value="15" /></label>
+              <label class="cam-ins-field" style="width:48px;"><span>Color</span><input id="txt-ins-color" type="color" value="#fef08a" style="width:36px;height:22px;padding:0;border:none;background:none;cursor:pointer;" /></label>
+              <label class="cam-ins-field" style="width:86px;"><span>Style</span>
+                <select id="txt-ins-style"><option value="pill">Dark Pill</option><option value="gold">Gold Box</option><option value="clean">Clean Halo</option></select>
+              </label>
+              <button id="btn-txt-del" type="button" class="btn-x" title="Delete Text Block">✕</button>
             </div>
           </div>
         </div>
