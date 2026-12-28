@@ -1,5 +1,16 @@
-import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { createGlbEngine } from './glbEngine.js';
+import { saveVaultAsset, loadVaultAsset } from './glbVault.js';
+import {
+  toRad,
+  toDeg,
+  haversineKm,
+  bearingDeg,
+  angleDiff,
+  lerpAngle,
+  smoothRouteCorners,
+  buildTable,
+  findNearestKmOnRoute
+} from './routeEngine.js';
 import { createCameraDirector } from './cameraDirector.js';
 import { createSoundEngine } from './soundEngine.js';
 import { attachSmartSearch } from './smartSearch.js';
@@ -212,114 +223,15 @@ import {
     return `${num} ${unitLabel()}`;
   }
 
-  // ---- Offscreen Renderer #1: Main Moving Vehicle / Santa .GLB ----
-  const glbRenderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
-  glbRenderer.setSize(240, 240);
-  glbRenderer.outputColorSpace = THREE.SRGBColorSpace;
-  const glbScene = new THREE.Scene();
-  const glbCamera = new THREE.PerspectiveCamera(40, 1, 0.1, 100);
-  glbCamera.position.set(0, 3.2, 2.2);
-  glbCamera.lookAt(0, 0, 0);
-  glbScene.add(new THREE.HemisphereLight(0xffffff, 0x334155, 1.45));
-  const dirLight1 = new THREE.DirectionalLight(0xffffff, 2.0);
-  dirLight1.position.set(3, 6, 4);
-  glbScene.add(dirLight1);
-  let glbRoot = null;
-  let glbMixer = null;
-  let glbClockPrev = 0;
+  // ---- Unified Shared 512x512 3D GLB Engine (Replaces 3 separate WebGLRenderers) ----
+  const glbEngine = createGlbEngine({ onToast: (msg, ms) => toast(msg, ms) });
 
-  // ---- Offscreen Renderer #2: Destination Happy Kids 3D Crowd .GLB ----
-  const kidsRenderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
-  kidsRenderer.setSize(260, 260);
-  kidsRenderer.outputColorSpace = THREE.SRGBColorSpace;
-  const kidsScene = new THREE.Scene();
-  const kidsCamera = new THREE.PerspectiveCamera(40, 1, 0.1, 100);
-  kidsCamera.position.set(0, 2.8, 3.0);
-  kidsCamera.lookAt(0, 0, 0);
-  kidsScene.add(new THREE.HemisphereLight(0xffffff, 0x334155, 1.5));
-  const dirLight2 = new THREE.DirectionalLight(0xffffff, 2.0);
-  dirLight2.position.set(3, 6, 4);
-  kidsScene.add(dirLight2);
-  let kidsRoot = null;
-  let kidsMixer = null;
-  let kidsClockPrev = 0;
-
-  // ---- Offscreen Renderer #3 (Shared): All Stop Props, Place Props & 3D GLB Flag ----
-  const propRenderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
-  propRenderer.setSize(220, 220);
-  propRenderer.outputColorSpace = THREE.SRGBColorSpace;
-  const propCamera = new THREE.PerspectiveCamera(40, 1, 0.1, 100);
-
-  function loadPropAsset(file, onReady) {
-    const lower = file.name.toLowerCase();
-    const url = URL.createObjectURL(file);
-    if (lower.endsWith('.glb') || lower.endsWith('.gltf')) {
-      const loader = new GLTFLoader();
-      loader.load(
-        url,
-        (gltf) => {
-          const scene = new THREE.Scene();
-          scene.add(new THREE.HemisphereLight(0xffffff, 0x334155, 1.55));
-          const dl = new THREE.DirectionalLight(0xffffff, 2.1);
-          dl.position.set(3, 6, 4);
-          scene.add(dl);
-
-          const wrapper = new THREE.Group();
-          const model = gltf.scene;
-          const box = new THREE.Box3().setFromObject(model);
-          const size = box.getSize(new THREE.Vector3());
-          const center = box.getCenter(new THREE.Vector3());
-          const maxDim = Math.max(size.x, size.y, size.z, 0.001);
-          const normScale = 2.1 / maxDim;
-          model.scale.setScalar(normScale);
-          model.position.sub(center.multiplyScalar(normScale));
-          wrapper.add(model);
-          scene.add(wrapper);
-
-          let mixer = null;
-          if (gltf.animations && gltf.animations.length > 0) {
-            mixer = new THREE.AnimationMixer(model);
-            gltf.animations.forEach((clip) => { try { mixer.clipAction(clip).play(); } catch {} });
-          }
-
-          onReady({ type: 'glb', name: file.name, scene, root: wrapper, mixer, img: null, clockPrev: 0 });
-          URL.revokeObjectURL(url);
-        },
-        undefined,
-        () => {
-          toast('3D .GLB लोड नहीं हो सका।');
-          URL.revokeObjectURL(url);
-        }
-      );
-    } else {
-      const im = new Image();
-      im.onload = () => {
-        onReady({ type: 'image', name: file.name, scene: null, root: null, mixer: null, img: im, clockPrev: 0 });
-      };
-      im.src = url;
-    }
+  function loadPropAsset(file, onReady, opts) {
+    glbEngine.loadPropAsset(file, onReady, opts);
   }
 
   function renderSharedPropGlb(prop, sec, tiltDeg = 42, spinY = 0, straightFront = false) {
-    if (!prop || prop.type !== 'glb' || !prop.scene) return null;
-    if (prop.root) prop.root.rotation.set(0, spinY, 0);
-    if (straightFront) {
-      // Exact front-facing camera with ZERO tilt so uploaded .GLB flags stay upright exactly as created!
-      propCamera.position.set(0, 0, 3.15);
-      propCamera.lookAt(0, 0, 0);
-    } else {
-      const tiltRad = THREE.MathUtils.degToRad(Math.max(18, Math.min(72, tiltDeg)));
-      const dist = 3.5;
-      propCamera.position.set(0, Math.cos(tiltRad) * dist * 0.85, Math.sin(tiltRad) * dist);
-      propCamera.lookAt(0, 0, 0);
-    }
-    if (prop.mixer) {
-      const dt = Math.min(0.1, Math.max(0, sec - (prop.clockPrev || 0)));
-      prop.mixer.update(dt);
-    }
-    prop.clockPrev = sec;
-    propRenderer.render(prop.scene, propCamera);
-    return propRenderer.domElement;
+    return glbEngine.renderPropSnapshot(prop, sec, tiltDeg, spinY, straightFront);
   }
 
   // ---- 2-Step Wizard & 4-Tab Navigation ----
@@ -390,98 +302,39 @@ import {
     if (state.routeTable && !playing && state.activeStep === 2) renderAtSec(elapsedSec, true, 0.033);
   }
 
-  function loadGlbFile(file) {
-    const url = URL.createObjectURL(file);
-    const loader = new GLTFLoader();
-    loader.load(
-      url,
-      (gltf) => {
-        if (glbRoot) glbScene.remove(glbRoot);
-        const wrapper = new THREE.Group();
-        const model = gltf.scene;
-
-        const box = new THREE.Box3().setFromObject(model);
-        const size = box.getSize(new THREE.Vector3());
-        const center = box.getCenter(new THREE.Vector3());
-        const maxDim = Math.max(size.x, size.y, size.z, 0.001);
-        const normScale = 2.05 / maxDim;
-        model.scale.setScalar(normScale);
-        model.position.sub(center.multiplyScalar(normScale));
-
-        wrapper.add(model);
-        glbScene.add(wrapper);
-        glbRoot = wrapper;
-
-        glbMixer = null;
-        if (gltf.animations && gltf.animations.length > 0) {
-          glbMixer = new THREE.AnimationMixer(model);
-          gltf.animations.forEach((clip) => { try { glbMixer.clipAction(clip).play(); } catch {} });
-        }
-
-        state.customType = 'glb';
-        state.customVehImg = null;
-        $('glb-controls').classList.remove('hidden');
-        $('custom-veh-name').textContent = `✓ 3D GLB लोड हो गया: ${file.name.slice(0, 24)}${glbMixer ? ' (Animated!)' : ''}`;
-        toast('✓ 3D .GLB मॉडल तैयार है!');
-        if (state.routeTable && !playing && state.activeStep === 2) renderAtSec(elapsedSec, true, 0.033);
-        URL.revokeObjectURL(url);
-      },
-      undefined,
-      () => {
-        toast('GLB लोड नहीं हो सका — valid .glb/.gltf फ़ाइल चुनें।');
-        URL.revokeObjectURL(url);
+  function loadGlbFile(file, { skipVaultSave = false } = {}) {
+    glbEngine.loadMainGlb(file, ({ hasAnim }) => {
+      state.customType = 'glb';
+      state.customVehImg = null;
+      $('glb-controls').classList.remove('hidden');
+      $('custom-veh-name').textContent = `✓ 3D GLB लोड हो गया: ${file.name.slice(0, 24)}${hasAnim ? ' (Animated!)' : ''}`;
+      if (!skipVaultSave) {
+        saveVaultAsset('mainVehicle', file);
+        toast('✓ 3D .GLB मॉडल तैयार और Vault में सेव हो गया!');
       }
-    );
+      if (state.routeTable && !playing && state.activeStep === 2) renderAtSec(elapsedSec, true, 0.033);
+    });
   }
 
-  function loadKidsFile(file) {
+  function loadKidsFile(file, { skipVaultSave = false } = {}) {
     const lower = file.name.toLowerCase();
-    const url = URL.createObjectURL(file);
     if (lower.endsWith('.glb') || lower.endsWith('.gltf')) {
-      const loader = new GLTFLoader();
-      loader.load(
-        url,
-        (gltf) => {
-          if (kidsRoot) kidsScene.remove(kidsRoot);
-          const wrapper = new THREE.Group();
-          const model = gltf.scene;
-
-          const box = new THREE.Box3().setFromObject(model);
-          const size = box.getSize(new THREE.Vector3());
-          const center = box.getCenter(new THREE.Vector3());
-          const maxDim = Math.max(size.x, size.y, size.z, 0.001);
-          const normScale = 2.15 / maxDim;
-          model.scale.setScalar(normScale);
-          model.position.sub(center.multiplyScalar(normScale));
-
-          wrapper.add(model);
-          kidsScene.add(wrapper);
-          kidsRoot = wrapper;
-
-          kidsMixer = null;
-          if (gltf.animations && gltf.animations.length > 0) {
-            kidsMixer = new THREE.AnimationMixer(model);
-            gltf.animations.forEach((clip) => { try { kidsMixer.clipAction(clip).play(); } catch {} });
-          }
-
-          state.kids.type = 'glb';
-          state.kids.img = null;
-          state.kids.enabled = true;
-          $('opt-show-kids').checked = true;
-          $('kids-controls').classList.remove('hidden');
-          $('kids-file-name').textContent = `✓ Happy Kids 3D लोड हो गया: ${file.name.slice(0, 26)}${kidsMixer ? ' (Animated!)' : ''}`;
-          syncInteractiveMarkers();
-          toast('✓ Happy Kids 3D क्राउड जुड़ गया!');
-          if (state.routeTable && !playing && state.activeStep === 2) renderAtSec(elapsedSec, true, 0.033);
-          URL.revokeObjectURL(url);
-        },
-        undefined,
-        () => {
-          toast('Happy Kids GLB लोड नहीं हो सका।');
-          URL.revokeObjectURL(url);
+      glbEngine.loadKidsGlb(file, ({ hasAnim }) => {
+        state.kids.type = 'glb';
+        state.kids.img = null;
+        state.kids.enabled = true;
+        $('opt-show-kids').checked = true;
+        $('kids-controls').classList.remove('hidden');
+        $('kids-file-name').textContent = `✓ Happy Kids 3D लोड हो गया: ${file.name.slice(0, 26)}${hasAnim ? ' (Animated!)' : ''}`;
+        syncInteractiveMarkers();
+        if (!skipVaultSave) {
+          saveVaultAsset('happyKids', file);
+          toast('✓ Happy Kids 3D क्राउड जुड़ गया और सेव हो गया!');
         }
-      );
+        if (state.routeTable && !playing && state.activeStep === 2) renderAtSec(elapsedSec, true, 0.033);
+      });
     } else {
+      const url = URL.createObjectURL(file);
       const im = new Image();
       im.onload = () => {
         state.kids.type = 'image';
@@ -492,57 +345,37 @@ import {
         $('kids-file-name').textContent = `✓ अपलोड हो गया: ${file.name.slice(0, 26)}`;
         syncInteractiveMarkers();
         if (state.routeTable && !playing && state.activeStep === 2) renderAtSec(elapsedSec, true, 0.033);
-        toast('✓ Happy Kids इमेज जुड़ गई!');
+        if (!skipVaultSave) {
+          saveVaultAsset('happyKids', file);
+          toast('✓ Happy Kids इमेज जुड़ गई और सेव हो गई!');
+        }
       };
       im.src = url;
     }
   }
 
-  // ---- SPEED-SYNCED 3D GLB SNAPSHOT (Stops smoothly & stands straight at 0 speed!) ----
+  // ---- SPEED-SYNCED 3D GLB SNAPSHOT (Shared 512x512 Engine + Contact Shadow) ----
   function renderGlbSnapshot(angRad, sec, tiltOverride, spdFactor, isStopped) {
-    if (!glbRoot) return null;
-    glbRoot.rotation.set(0, -angRad + state.glbRotOffset, 0);
-
-    const effTilt = tiltOverride !== null ? tiltOverride : state.tilt;
-    const tiltRad = THREE.MathUtils.degToRad(Math.max(15, Math.min(75, effTilt)));
-    const dist = 3.7;
-    glbCamera.position.set(0, Math.cos(tiltRad) * dist, Math.sin(tiltRad) * dist);
-    glbCamera.lookAt(0, 0, 0);
-
-    if (glbMixer && state.glbAnimOn) {
-      const dt = Math.min(0.1, Math.max(0, sec - glbClockPrev));
-      if (isStopped || spdFactor < 0.04) {
-        // Stand straight in neutral rest pose when stopped!
-        glbMixer.setTime(0);
-      } else {
-        const speedMul = Math.max(0.18, spdFactor);
-        glbMixer.update(dt * state.glbAnimSpeed * speedMul);
-      }
-    }
-    glbClockPrev = sec;
-
-    glbRenderer.render(glbScene, glbCamera);
-    return glbRenderer.domElement;
+    return glbEngine.renderMainSnapshot({
+      angRad,
+      sec,
+      tiltDeg: tiltOverride !== null ? tiltOverride : state.tilt,
+      rotOffset: state.glbRotOffset,
+      animOn: state.glbAnimOn,
+      animSpeed: state.glbAnimSpeed,
+      spdFactor,
+      isStopped
+    });
   }
 
   function renderKidsSnapshot(sec, tiltOverride = null) {
-    if (!kidsRoot) return null;
-    kidsRoot.rotation.set(0, state.kids.rotOffset, 0);
-
-    const effTilt = tiltOverride !== null ? tiltOverride : state.tilt;
-    const tiltRad = THREE.MathUtils.degToRad(Math.max(22, Math.min(70, effTilt)));
-    const dist = 3.5;
-    kidsCamera.position.set(0, Math.cos(tiltRad) * dist * 0.85, Math.sin(tiltRad) * dist);
-    kidsCamera.lookAt(0, 0, 0);
-
-    if (kidsMixer && state.kids.animOn) {
-      const dt = Math.min(0.1, Math.max(0, sec - kidsClockPrev));
-      kidsMixer.update(dt * state.kids.animSpeed);
-    }
-    kidsClockPrev = sec;
-
-    kidsRenderer.render(kidsScene, kidsCamera);
-    return kidsRenderer.domElement;
+    return glbEngine.renderKidsSnapshot({
+      sec,
+      tiltDeg: tiltOverride !== null ? tiltOverride : state.tilt,
+      rotOffset: state.kids.rotOffset,
+      animOn: state.kids.animOn,
+      animSpeed: state.kids.animSpeed
+    });
   }
 
   function getHookDurationSec() { return state.hookMode === 'none' ? 0 : state.hookSec; }
@@ -554,94 +387,6 @@ import {
     t.classList.remove('hidden');
     clearTimeout(t._tm);
     t._tm = setTimeout(() => t.classList.add('hidden'), ms);
-  }
-
-  function toRad(d) { return (d * Math.PI) / 180; }
-  function toDeg(r) { return (r * 180) / Math.PI; }
-
-  function haversineKm(lat1, lng1, lat2, lng2) {
-    const R = 6371;
-    const dLat = toRad(lat2 - lat1);
-    const dLng = toRad(lng2 - lng1);
-    const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
-    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  }
-
-  function bearingDeg(lng1, lat1, lng2, lat2) {
-    const p1 = toRad(lat1), p2 = toRad(lat2), l = toRad(lng2 - lng1);
-    return (toDeg(Math.atan2(Math.sin(l) * Math.cos(p2), Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(l))) + 360) % 360;
-  }
-
-  function angleDiff(a, b) { return Math.abs(((b - a + 540) % 360) - 180); }
-  function lerpAngle(a, b, t) { return (a + (((b - a + 540) % 360) - 180) * t + 360) % 360; }
-
-  // ---- UPGRADED: Ultra-Smooth Road Curve Smoother (Eliminates Sharp Cuts Even When Zoomed Out!) ----
-  function smoothRouteCorners(rawCoords) {
-    if (!Array.isArray(rawCoords) || rawCoords.length < 3) return rawCoords;
-
-    // 1. Simplify micro-zigzags by keeping points spaced by ~65m (preserves start & end)
-    const minStepKm = 0.065;
-    const resampled = [rawCoords[0]];
-    let last = rawCoords[0];
-    for (let i = 1; i < rawCoords.length - 1; i++) {
-      const p = rawCoords[i];
-      if (haversineKm(last[1], last[0], p[1], p[0]) >= minStepKm) {
-        resampled.push(p);
-        last = p;
-      }
-    }
-    resampled.push(rawCoords[rawCoords.length - 1]);
-
-    // 2. Apply 3 Chaikin corner-cutting passes for silky sweeping turns
-    let pts = resampled;
-    for (let it = 0; it < 3; it++) {
-      const next = [pts[0]];
-      for (let i = 0; i < pts.length - 1; i++) {
-        const a = pts[i], b = pts[i + 1];
-        next.push(
-          [a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25],
-          [a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]
-        );
-      }
-      next.push(pts[pts.length - 1]);
-      pts = next;
-    }
-    return pts;
-  }
-
-  function buildTable(rawCoords) {
-    const coords = smoothRouteCorners(rawCoords);
-    const cumKm = [0];
-    for (let i = 1; i < coords.length; i++) {
-      cumKm.push(cumKm[i - 1] + haversineKm(coords[i - 1][1], coords[i - 1][0], coords[i][1], coords[i][0]));
-    }
-    const bearings = coords.map((_, i) =>
-      i < coords.length - 1 ? bearingDeg(coords[i][0], coords[i][1], coords[i + 1][0], coords[i + 1][1]) : 0
-    );
-    bearings[coords.length - 1] = bearings[coords.length - 2] || 0;
-    const totalKm = Math.max(0.05, cumKm[cumKm.length - 1]);
-
-    const turns = [];
-    const step = Math.max(1, Math.floor(coords.length / 200));
-    for (let i = step; i < coords.length - step; i += step) {
-      const b1 = bearingDeg(coords[i - step][0], coords[i - step][1], coords[i][0], coords[i][1]);
-      const b2 = bearingDeg(coords[i][0], coords[i][1], coords[i + step][0], coords[i + step][1]);
-      const diff = angleDiff(b1, b2);
-      if (diff >= 24) turns.push({ km: cumKm[i], sev: Math.min(1, (diff - 24) / 60) });
-    }
-    return { coords, cumKm, bearings, totalKm, turns };
-  }
-
-  function findNearestKmOnRoute(table, lat, lng) {
-    if (!table || !table.coords.length) return 1.0;
-    let bestIdx = 0;
-    let bestD = Infinity;
-    for (let i = 0; i < table.coords.length; i++) {
-      const c = table.coords[i];
-      const d = (c[1] - lat) ** 2 + (c[0] - lng) ** 2;
-      if (d < bestD) { bestD = d; bestIdx = i; }
-    }
-    return Number(Math.max(0.1, Math.min(table.totalKm - 0.1, table.cumKm[bestIdx])).toFixed(2));
   }
 
   function buildSpeedCurve(table) {
@@ -3638,7 +3383,6 @@ Rules:
       const sPt = map.project([state.start.lng, state.start.lat]);
       const ePt = map.project([state.end.lng, state.end.lat]);
       lastStartPinRect = drawPhotoPin(c, w, h, sPt.x, sPt.y, state.start, '#22c55e', 1.0);
-      lastEndPinRect = drawPhotoPin(c, w, h, ePt.x, ePt.y, state.end, '#ef4444', relZoomScale);
 
       state.stops.forEach((st) => {
         if (!st.name && !st.prop) return;
@@ -3682,6 +3426,8 @@ Rules:
       if (state.showEndConfetti && driveSec >= state.durationSec - 0.1) {
         drawConfettiBurst(c, ePt.x, ePt.y - 30, driveSec - (state.durationSec - 0.1), true, w, h);
       }
+      // Draw Destination Pin & Label ABOVE Confetti and Happy Kids so text is never covered!
+      lastEndPinRect = drawPhotoPin(c, w, h, ePt.x, ePt.y, state.end, '#ef4444', relZoomScale);
     }
 
     if (hasMedia && !videoFinished && alpha > 0.01) {
@@ -4206,7 +3952,7 @@ Rules:
     }
   }
 
-  function waitTiles(maxMs = 150) {
+  function waitTiles(maxMs = 600) {
     map.triggerRepaint();
     if (map.loaded() && map.areTilesLoaded()) return new Promise((r) => requestAnimationFrame(r));
     return new Promise((resolve) => {
@@ -4375,7 +4121,7 @@ Rules:
         }
 
         renderAtSec(curSec, i === 0, dtStep);
-        await waitTiles(140);
+        await waitTiles(600);
 
         compCtx.fillStyle = '#070b14';
         compCtx.fillRect(0, 0, outW, outH);
@@ -4494,18 +4240,29 @@ Rules:
     state.flagSize = Number(e.target.value);
     $('val-flag-size').textContent = `${state.flagSize.toFixed(1)}x`;
   });
+  function applyFlagAssetFile(f, { skipVaultSave = false } = {}) {
+    loadPropAsset(
+      f,
+      (asset) => {
+        if (state.flagCustom) glbEngine.disposeProp(state.flagCustom);
+        state.flagCustom = asset;
+        state.flagCountry = 'custom';
+        $('opt-flag-country').value = 'custom';
+        $('opt-show-flag').checked = true;
+        state.showFlag = true;
+        $('flag-file-name').textContent = `✓ 3D Flag लोड हो गया: ${f.name.slice(0, 24)}`;
+        if (!skipVaultSave) {
+          saveVaultAsset('customFlag', f);
+          toast('✓ Custom 3D Flag टॉप-लेफ्ट में सेट और सेव हो गया!');
+        }
+        if (state.routeTable && !playing && state.activeStep === 2) renderAtSec(elapsedSec, true, 0.033);
+      },
+      { withShadow: false }
+    );
+  }
   $('flag-file').addEventListener('change', (e) => {
     const f = e.target.files?.[0];
-    if (!f) return;
-    loadPropAsset(f, (asset) => {
-      state.flagCustom = asset;
-      state.flagCountry = 'custom';
-      $('opt-flag-country').value = 'custom';
-      $('opt-show-flag').checked = true;
-      state.showFlag = true;
-      $('flag-file-name').textContent = `✓ 3D Flag लोड हो गया: ${f.name.slice(0, 24)}`;
-      toast('✓ Custom 3D Flag टॉप-लेफ्ट में सेट हो गया!');
-    });
+    if (f) applyFlagAssetFile(f);
   });
 
   // ---- Header Title Controls ----
@@ -5162,6 +4919,18 @@ Rules:
     reader.readAsText(file);
     e.target.value = '';
   });
+
+  // Auto-restore saved .GLB / .PNG assets from IndexedDB Vault on page load
+  (async function restoreGlbVaultOnBoot() {
+    const [savedVeh, savedKids, savedFlag] = await Promise.all([
+      loadVaultAsset('mainVehicle'),
+      loadVaultAsset('happyKids'),
+      loadVaultAsset('customFlag')
+    ]);
+    if (savedVeh) loadGlbFile(savedVeh, { skipVaultSave: true });
+    if (savedKids) loadKidsFile(savedKids, { skipVaultSave: true });
+    if (savedFlag) applyFlagAssetFile(savedFlag, { skipVaultSave: true });
+  })();
 
   refreshSavedTripsDropdown();
   syncCompassControl();
