@@ -396,8 +396,8 @@ Return ONLY a valid JSON array (4 to 6 sequential blocks covering 0 to ${total.t
     const total = Math.max(1, getTotalSec());
     const pct = `${clamp((sec / total) * 100, 0, 100)}%`;
     ['stops-playhead', 'cam-playhead', 'media-playhead', 'text-playhead'].forEach((id) => {
-      const ph = $(id);
-      if (ph) ph.style.left = pct;
+      const el = $(id);
+      if (el) el.style.left = pct;
     });
     const tc = $('tl-timecode');
     if (tc) tc.textContent = `${fmtTc(sec)} / ${fmtTc(total)}`;
@@ -486,7 +486,6 @@ Return ONLY a valid JSON array (4 to 6 sequential blocks covering 0 to ${total.t
     $('text-layer-row')?.classList.toggle('hidden', !isAll && director.activeLayer !== 'text');
     $('cam-layer-row')?.classList.toggle('layer-dimmed', !director.enabled);
 
-    // In 'all' mode show all quick-add buttons cleanly; in single mode show matching actions
     $('tl-cam-actions')?.classList.toggle('hidden', !isAll && director.activeLayer !== 'camera');
     $('tl-media-actions')?.classList.toggle('hidden', !isAll && director.activeLayer !== 'media');
     $('tl-text-actions')?.classList.toggle('hidden', !isAll && director.activeLayer !== 'text');
@@ -494,7 +493,6 @@ Return ONLY a valid JSON array (4 to 6 sequential blocks covering 0 to ${total.t
 
     const total = Math.max(1, getTotalSec());
 
-    // Render clickable Route Stop markers on Stops Track
     const stopsTrack = $('stops-blocks-track');
     if (stopsTrack) {
       const stopsList = typeof getStopMarkers === 'function' ? (getStopMarkers() || []) : [];
@@ -594,6 +592,7 @@ Return ONLY a valid JSON array (4 to 6 sequential blocks covering 0 to ${total.t
         $('med-ins-dur').value = sel.duration;
         $('med-ins-size').value = sel.sizePct;
         $('med-ins-size-val').textContent = `${sel.sizePct}%`;
+        if ($('med-ins-crop')) $('med-ins-crop').value = sel.crop || 'auto';
       }
     } else if (director.selectedLayer === 'text' && (director.activeLayer === 'text' || director.activeLayer === 'all')) {
       const sel = director.textBlocks.find((b) => b.id === director.selectedId);
@@ -751,6 +750,12 @@ Return ONLY a valid JSON array (4 to 6 sequential blocks covering 0 to ${total.t
     $('med-ins-start')?.addEventListener('input', (e) => { const s = getMedSel(); if (!s) return; s.start = Number(Math.max(0, parseFloat(e.target.value) || 0).toFixed(1)); renderUI(); onChange(); });
     $('med-ins-dur')?.addEventListener('input', (e) => { const s = getMedSel(); if (!s) return; s.duration = Number(Math.max(0.5, parseFloat(e.target.value) || 1).toFixed(1)); renderUI(); onChange(); });
     $('med-ins-size')?.addEventListener('input', (e) => { const s = getMedSel(); if (!s) return; s.sizePct = Number(e.target.value); $('med-ins-size-val').textContent = `${s.sizePct}%`; onChange(); });
+    $('med-ins-crop')?.addEventListener('change', (e) => {
+      const m = director.mediaBlocks.find((x) => x.id === director.selectedId);
+      if (!m) return;
+      m.crop = e.target.value || 'auto';
+      onChange();
+    });
     $('btn-med-center')?.addEventListener('click', () => { const s = getMedSel(); if (!s) return; s.xPct = 50; s.yPct = 32; onChange(); });
     $('btn-med-del')?.addEventListener('click', () => {
       const idx = director.mediaBlocks.findIndex((b) => b.id === director.selectedId);

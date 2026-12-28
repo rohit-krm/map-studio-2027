@@ -25,22 +25,22 @@
       <nav class="stepper" aria-label="Studio Navigation">
         <button id="nav-step-2" class="step-pill active">
           <span class="step-num">🎬</span>
-          <span>Live Studio Editor</span>
+          <span>Live Studio</span>
         </button>
         <button id="nav-step-1" class="step-pill">
           <span class="step-num">⚙️</span>
-          <span>Settings (AI &amp; Flag)</span>
+          <span>Region, Flag &amp; AI</span>
         </button>
       </nav>
 
       <div class="topbar-actions">
         <div class="preset-pills" title="1-Click Style Presets">
-          <button type="button" class="preset-pill" data-quick-preset="jaunpur_reel">🇮🇳 Jaunpur Reel</button>
-          <button type="button" class="preset-pill" data-quick-preset="night_drive">🌙 Night Drive</button>
+          <button type="button" class="preset-pill" data-quick-preset="jaunpur_reel">🇮🇳 India Reel</button>
+          <button type="button" class="preset-pill" data-quick-preset="night_drive">🌙 Night</button>
           <button type="button" class="preset-pill" data-quick-preset="festive_pro">🎉 Festive</button>
         </div>
         <button id="btn-go-step2-top" class="btn-next-top hidden">← Live Studio</button>
-        <button id="btn-go-step1-top" class="btn-back-top">⚙️ Settings</button>
+        <button id="btn-go-step1-top" class="btn-back-top hidden">⚙️ Settings</button>
       </div>
     </header>
 
@@ -51,8 +51,8 @@
       <div class="step1-inner">
         <div class="step1-hero">
           <div>
-            <h2>⚙️ Studio Settings: Region, 3D Flag &amp; Gemini AI</h2>
-            <p>One-time setup: Region (India KM / Global Miles), 3D Country Flag (.GLB) aur Gemini API Key yahan set karein. Baaki saare 3D, Camera, Header aur Finale controls ab seedhe Studio ke 🎨 Style tab me live preview ke saath hain!</p>
+            <h2>⚙️ Settings: India / Global Region, 3D Flag &amp; Gemini AI</h2>
+            <p>India (KM + हिंदी) या Foreign/Global (Miles), 3D Country Flag (.GLB) और Gemini API Key यहाँ सेट करें। बाकी सभी 3D Vehicle, Camera, Header और Finale कंट्रोल सीधे Live Studio के 🎨 Style टैब में मैप प्रिव्यू के साथ हैं।</p>
           </div>
           <button id="btn-go-step2-hero" class="btn-primary-lg">← Back to Live Studio</button>
         </div>
@@ -143,9 +143,6 @@
             </div>
           </div>
         </div>
-
-        <div class="bento-grid">
-          <!-- Card 1: Moving Object & 3D Model -->
 
 
         <div class="step1-footer">
@@ -336,6 +333,7 @@
                 <div class="row" style="gap:4px;">
                   <button id="btn-auto-landmarks" class="btn-chip" title="रूट के आस-पास की जगहें लाएँ">✨ Auto</button>
                   <button id="btn-add-landmark" class="btn-chip active">+ जगह/Prop</button>
+                  <button id="btn-add-promo-banner" type="button" class="btn-chip btn-promo-chip">+ 📢 Promo Banner</button>
                 </div>
               </div>
               <label class="check-row">
@@ -357,6 +355,7 @@
                     <option value="halo" selected>Clean Halo Glow</option>
                     <option value="pill">Dark Glass Pill</option>
                     <option value="gold">Royal Gold Badge</option>
+                    <option value="promo_banner">📢 Promo Billboard (Ad)</option>
                   </select>
                 </label>
               </div>
@@ -395,6 +394,9 @@
             <div class="style-pane-tip">✨ Live Preview Active — यहाँ जो भी बदलेंगे, दाईं तरफ़ मैप पर तुरंत दिखेगा।</div>
             <div class="style-cards-stack">
 
+
+        <div class="bento-grid">
+          <!-- Card 1: Moving Object & 3D Model -->
           <div class="bento-card card-cyan">
             <div class="card-header">
               <span class="card-icon">🧊</span>
@@ -768,9 +770,10 @@
           <div class="cam-head">
             <div class="cam-head-left">
               <button id="btn-cam-collapse" type="button" class="btn-cam-toggle" title="Expand / Collapse Timeline (Shortcut: T)">
-                <span>🎬 Editor Timeline</span>
+                <span>🎬 Timeline</span>
                 <span id="cam-collapse-arrow">▾</span>
               </button>
+              <button id="btn-tl-play" type="button" class="btn-tl-play" title="Play / Pause Preview (Space)">▶ Play</button>
               <span id="tl-timecode" class="tl-timecode">00:00.0 / 00:30.0</span>
               <label class="cam-switch" title="OFF = 100% Steady Camera">
                 <input id="opt-cam-director" type="checkbox" />
@@ -813,7 +816,6 @@
               <div id="cam-ruler" class="cam-ruler" title="Click or drag to scrub timeline (Space: Play/Pause, ←/→: Step)"></div>
             </div>
 
-            <!-- Multi-Track Video Editor Stack -->
             <div class="mt-tracks-wrap">
               <div id="stops-layer-row" class="mt-row">
                 <div class="mt-track-label mt-lbl-stops">📍 Stops</div>
@@ -834,7 +836,7 @@
               <div id="media-layer-row" class="mt-row">
                 <div class="mt-track-label mt-lbl-media">🖼️ Media</div>
                 <div id="media-blocks-track" class="cam-track">
-                  <span class="cam-empty-hint">Stop में Image/Video जोड़ें या "+ Add Media" दबाएँ</span>
+                  <span class="cam-empty-hint">"+ Add Image / Video" दबाएँ — Drag करके टाइम, साइज़ और Crop सेट करें</span>
                   <div id="media-playhead" class="cam-playhead"></div>
                 </div>
               </div>
@@ -878,6 +880,15 @@
               <label class="cam-ins-field"><span>Start</span><input id="med-ins-start" type="number" step="0.2" min="0" /></label>
               <label class="cam-ins-field"><span>Dur</span><input id="med-ins-dur" type="number" step="0.2" min="0.5" /></label>
               <label class="cam-ins-field cam-ins-slider"><span>Size <strong id="med-ins-size-val">56%</strong></span><input id="med-ins-size" type="range" min="20" max="95" step="2" value="56" /></label>
+              <label class="cam-ins-field" style="width:94px;"><span>Crop</span>
+                <select id="med-ins-crop">
+                  <option value="auto">Original</option>
+                  <option value="1:1">1:1 Square</option>
+                  <option value="9:16">9:16 Reels</option>
+                  <option value="16:9">16:9 Wide</option>
+                  <option value="circle">⭕ Circle</option>
+                </select>
+              </label>
               <button id="btn-med-center" type="button" class="btn-chip">◎ Center</button>
               <span class="hint" style="flex:1;">✋ Preview में Drag करें</span>
               <button id="btn-med-del" type="button" class="btn-x" title="Delete Media">🗑</button>

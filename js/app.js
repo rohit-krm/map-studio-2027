@@ -2590,7 +2590,53 @@ Rules:
 
       const ty = pt.y - Math.max(12, fontSize * 0.95);
 
-      if (state.lmStyle === 'pill' || state.lmStyle === 'gold') {
+      if (state.lmStyle === 'promo_banner' || lm.isPromo) {
+        const padX = 14, padY = 8;
+        const bw = Math.max(88, tw + padX * 2);
+        const bh = fontSize + padY * 2 + 12;
+        const bx = pt.x - bw / 2;
+        const by = pt.y - bh - 16;
+
+        // Twin metallic billboard poles anchored to map point
+        c.strokeStyle = '#cbd5e1';
+        c.lineWidth = 2.6;
+        c.beginPath();
+        c.moveTo(pt.x - bw * 0.28, pt.y);
+        c.lineTo(pt.x - bw * 0.28, by + bh);
+        c.moveTo(pt.x + bw * 0.28, pt.y);
+        c.lineTo(pt.x + bw * 0.28, by + bh);
+        c.stroke();
+
+        // Glowing promotional billboard frame
+        c.shadowColor = 'rgba(250, 204, 21, 0.55)';
+        c.shadowBlur = 14;
+        const bgGrad = c.createLinearGradient(bx, by, bx + bw, by + bh);
+        bgGrad.addColorStop(0, '#1e1b4b');
+        bgGrad.addColorStop(0.5, '#0f172a');
+        bgGrad.addColorStop(1, '#3b0764');
+        c.fillStyle = bgGrad;
+        c.strokeStyle = '#facc15';
+        c.lineWidth = 2.2;
+        c.beginPath();
+        c.roundRect(bx, by, bw, bh, 8);
+        c.fill();
+        c.stroke();
+        c.shadowBlur = 0;
+
+        // Top Promo Ribbon
+        c.fillStyle = '#facc15';
+        c.beginPath();
+        c.roundRect(bx + bw / 2 - 30, by - 8, 60, 14, 999);
+        c.fill();
+        c.font = '800 8.5px "Inter", sans-serif';
+        c.fillStyle = '#090d16';
+        c.fillText('📢 PROMO', pt.x, by - 0.5);
+
+        // Main Bold Promotional Text
+        c.font = fontSpec;
+        c.fillStyle = '#fef08a';
+        c.fillText(labelTxt, pt.x, by + bh * 0.58);
+      } else if (state.lmStyle === 'pill' || state.lmStyle === 'gold') {
         const padX = 8, padY = 4;
         const bw = tw + padX * 2;
         const bh = fontSize + padY * 2;
@@ -3503,17 +3549,23 @@ Rules:
         if (!iw || !ih) return;
         const localSec = curSec - m.start;
         const fade = Math.min(1, localSec / 0.22, Math.max(0, (m.duration - localSec) / 0.22));
+        const cropMode = m.crop || 'auto';
         const cw = Math.round(w * ((m.sizePct || 56) / 100));
-        const ch = Math.min(Math.round(h * 0.58), Math.round(cw * Math.max(0.45, Math.min(1.4, ih / Math.max(1, iw)))));
+        let targetRatio = Math.max(0.45, Math.min(1.4, ih / Math.max(1, iw)));
+        if (cropMode === '1:1' || cropMode === 'circle') targetRatio = 1.0;
+        else if (cropMode === '9:16') targetRatio = 16 / 9;
+        else if (cropMode === '16:9') targetRatio = 9 / 16;
+        const ch = Math.min(Math.round(h * 0.62), Math.round(cw * targetRatio));
         const cx = Math.max(6, Math.min(w - cw - 6, Math.round(w * ((m.xPct || 50) / 100) - cw / 2)));
         const cy = Math.max(8, Math.min(h - ch - 8, Math.round(h * ((m.yPct || 30) / 100) - ch / 2)));
+        const rad = cropMode === 'circle' ? Math.min(cw, ch) / 2 : 12;
         lastTimelineMediaRects.push({ item: m, cx, cy, cw, ch });
 
         c.save();
         c.globalAlpha = Math.max(0, Math.min(1, fade));
         c.shadowColor = 'rgba(0,0,0,0.68)'; c.shadowBlur = 16;
         c.fillStyle = '#090d16';
-        c.beginPath(); c.roundRect(cx, cy, cw, ch, 12); c.fill();
+        c.beginPath(); c.roundRect(cx, cy, cw, ch, rad); c.fill();
         c.shadowBlur = 0;
         c.save();
         c.beginPath(); c.roundRect(cx, cy, cw, ch, 12); c.clip();
@@ -4948,10 +5000,45 @@ Rules:
     if (savedFlag) applyFlagAssetFile(savedFlag, { skipVaultSave: true });
   })();
 
+  // ---- Promotional Roadside Banner Quick-Add (Places Tab) ----
+  $('btn-add-promo-banner')?.addEventListener('click', () => {
+    if (!map) return;
+    const c = map.getCenter();
+    const txt = window.prompt('📢 Promo Banner का टेक्स्ट लिखें (जैसे: "अपनी दुकान / ब्रांड का नाम"):', '🔥 SPECIAL OFFER');
+    if (!txt || !txt.trim()) return;
+    addLandmarkAt(c.lat, c.lng, txt.trim());
+    const added = state.landmarks[state.landmarks.length - 1];
+    if (added) {
+      added.isPromo = true;
+      added.scale = 1.15;
+    }
+    if (state.routeTable && !playing && state.activeStep === 2) renderAtSec(elapsedSec, true, 0.033);
+    toast('📢 Promo Banner मैप पर जुड़ गया! (पिन ड्रैग करके सही जगह सेट करें)');
+  });
+
+  // ---- Timeline Toolbar Play/Pause Sync ----
+  const tlPlayBtn = $('btn-tl-play');
+  if (tlPlayBtn) {
+    tlPlayBtn.addEventListener('click', () => {
+      if ($('btn-play') && !$('btn-play').disabled) {
+        $('btn-play').click();
+      } else if ($('btn-build')) {
+        $('btn-build').click();
+      }
+    });
+    const syncTlPlay = () => {
+      tlPlayBtn.textContent = playing ? '❚❚ Pause' : '▶ Play';
+      tlPlayBtn.classList.toggle('is-playing', playing);
+    };
+    $('btn-play')?.addEventListener('click', () => setTimeout(syncTlPlay, 20));
+    $('btn-build')?.addEventListener('click', () => setTimeout(syncTlPlay, 250));
+    $('btn-replay')?.addEventListener('click', () => setTimeout(syncTlPlay, 40));
+  }
+
   // ---- 1-Click Quick Style Presets (Top Bar) ----
   const QUICK_PRESETS = {
     jaunpur_reel: {
-      label: '🇮🇳 Jaunpur Reel',
+      label: '🇮🇳 India Reel',
       region: 'india_hi', envMode: 'day', zoom: 14.4, tilt: 52,
       headerGrad: 'royal_gold', borderStyle: 'obsidian_gold', borderWidth: 3
     },
@@ -5015,6 +5102,6 @@ Rules:
   syncCompassControl();
   updateExportButtonLabel();
 
-  // Boot directly into Live Studio Editor (Step 2) so Live Map & Multi-Track Timeline are immediately ready!
+  // Boot directly into Live Studio Editor (Step 2) so Live Map, Play Dock & Timeline are immediately ready!
   goToStep(2);
 })();

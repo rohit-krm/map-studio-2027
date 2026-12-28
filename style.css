@@ -663,16 +663,27 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
 #cam-layer-row.layer-dimmed { opacity: 0.45; }
 
 /* ========================================================================= */
-/* MAPSTUDIO PRO v2 — FOCUSED STUDIO UI & MULTI-TRACK VIDEO EDITOR TIMELINE */
+/* MAPSTUDIO PRO v3 — CLEAN FOCUSED STUDIO UI & CAPCUT MULTI-TRACK TIMELINE */
 /* ========================================================================= */
+
+.topbar {
+  flex-wrap: nowrap !important;
+  gap: 10px;
+}
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
 
 .tab-bar-5 {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
-  gap: 4px;
+  gap: 3px;
 }
 .tab-bar-5 .tab-btn {
-  padding: 7px 4px;
+  padding: 7px 3px;
   font-size: 11px;
   white-space: nowrap;
 }
@@ -680,11 +691,10 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
 .preset-pills {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin-right: 8px;
+  gap: 5px;
 }
 .preset-pill {
-  background: rgba(30, 41, 59, 0.85);
+  background: rgba(15, 23, 42, 0.9);
   border: 1px solid rgba(148, 163, 184, 0.25);
   color: #e2e8f0;
   font-size: 11px;
@@ -692,12 +702,22 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
   padding: 5px 9px;
   border-radius: 999px;
   cursor: pointer;
+  white-space: nowrap;
   transition: all 0.16s ease;
 }
 .preset-pill:hover {
   border-color: #38bdf8;
-  background: rgba(14, 165, 233, 0.16);
+  background: rgba(14, 165, 233, 0.18);
   color: #ffffff;
+}
+
+.btn-promo-chip {
+  border-color: rgba(250, 204, 21, 0.6) !important;
+  color: #fde047 !important;
+  background: rgba(250, 204, 21, 0.12) !important;
+}
+.btn-promo-chip:hover {
+  background: rgba(250, 204, 21, 0.24) !important;
 }
 
 /* Live Style Tab inside Left Sidebar */
@@ -707,24 +727,19 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
   gap: 10px;
 }
 .style-pane-tip {
-  background: linear-gradient(90deg, rgba(14, 165, 233, 0.14), rgba(250, 204, 21, 0.10));
-  border: 1px solid rgba(56, 189, 248, 0.3);
+  background: linear-gradient(90deg, rgba(14, 165, 233, 0.16), rgba(250, 204, 21, 0.12));
+  border: 1px solid rgba(56, 189, 248, 0.32);
   color: #bae6fd;
   font-size: 11.5px;
   padding: 7px 10px;
   border-radius: 8px;
   line-height: 1.35;
 }
-.style-cards-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.style-cards-stack .bento-grid,
-.style-cards-stack .grid-2-wide {
+.style-cards-stack .bento-grid {
   display: flex !important;
   flex-direction: column !important;
   gap: 10px !important;
+  grid-template-columns: 1fr !important;
 }
 .style-cards-stack .bento-card {
   padding: 11px !important;
@@ -738,13 +753,30 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
 }
 
 /* CapCut / Premiere Pro Multi-Track Timeline */
+.btn-tl-play {
+  background: linear-gradient(135deg, #06b6d4, #0284c7);
+  border: none;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.12s ease, filter 0.15s ease;
+}
+.btn-tl-play:hover { filter: brightness(1.12); }
+.btn-tl-play.is-playing {
+  background: linear-gradient(135deg, #f59e0b, #ea580c);
+}
+
 .tl-timecode {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 11px;
   font-weight: 700;
   color: #38bdf8;
-  background: rgba(15, 23, 42, 0.9);
-  border: 1px solid rgba(56, 189, 248, 0.3);
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.32);
   padding: 2px 8px;
   border-radius: 6px;
   letter-spacing: 0.3px;
@@ -753,24 +785,24 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
 .mt-ruler-row,
 .mt-row {
   display: grid;
-  grid-template-columns: 74px 1fr;
+  grid-template-columns: 72px 1fr;
   align-items: center;
   gap: 6px;
 }
 .mt-tracks-wrap {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   margin-top: 4px;
 }
 .mt-track-label {
   font-size: 10.5px;
   font-weight: 700;
   color: #cbd5e1;
-  background: rgba(15, 23, 42, 0.85);
+  background: rgba(15, 23, 42, 0.88);
   border: 1px solid rgba(148, 163, 184, 0.16);
   border-radius: 6px;
-  padding: 4px 6px;
+  padding: 3px 6px;
   text-align: left;
   white-space: nowrap;
   overflow: hidden;
@@ -787,22 +819,22 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
 .mt-lbl-text  { border-left: 3px solid #4ade80; color: #86efac; }
 
 .mt-track-stops {
-  min-height: 26px !important;
-  height: 26px !important;
+  min-height: 24px !important;
+  height: 24px !important;
   background: rgba(250, 204, 21, 0.05) !important;
-  border-color: rgba(250, 204, 21, 0.22) !important;
+  border-color: rgba(250, 204, 21, 0.24) !important;
 }
 .tl-stop-pin {
   position: absolute;
   top: 2px;
   transform: translateX(-50%);
-  height: 20px;
+  height: 18px;
   padding: 0 7px;
   border-radius: 999px;
   border: 1px solid rgba(250, 204, 21, 0.65);
-  background: rgba(15, 23, 42, 0.92);
+  background: rgba(15, 23, 42, 0.94);
   color: #fef08a;
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
@@ -812,16 +844,16 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
 .tl-stop-pin:hover {
   transform: translateX(-50%) scale(1.08);
   background: #ca8a04;
-  color: #0f172a;
+  color: #090d16;
   z-index: 6;
 }
 
 .cam-body .cam-track {
-  min-height: 28px;
+  min-height: 26px;
 }
 .cam-playhead {
   background: #ef4444 !important;
-  box-shadow: 0 0 8px rgba(239, 68, 68, 0.75);
+  box-shadow: 0 0 8px rgba(239, 68, 68, 0.78);
 }
 
 @media (max-width: 1120px) {
