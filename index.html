@@ -213,33 +213,47 @@
               <button id="btn-sync-header" class="btn-chip" title="Start ➔ End से ऑटो भरें">↺ Auto</button>
             </div>
             <div class="grid-2">
-              <label class="mini-label">Title Gradient Color
+              <label class="mini-label">Title Color / Gradient
                 <select id="opt-header-grad">
                   <option value="royal_gold" selected>✨ Royal Gold (Big Bold)</option>
                   <option value="cyan_gold">💎 Cyan → Gold</option>
                   <option value="sunset_fire">🔥 Sunset Gold → Pink</option>
                   <option value="emerald_gold">🌿 Emerald → Gold</option>
                   <option value="pure_white">⚪ Crisp White</option>
+                  <option value="custom">🎨 Custom Solid Color</option>
                 </select>
               </label>
-              <label class="slider-row" style="justify-content:center;">
-                <span>Title Size: <strong id="val-header-size">15px</strong></span>
-                <input id="opt-header-size" type="range" min="11" max="24" step="1" value="15" />
+              <div class="row" style="align-items:flex-end; gap:6px;">
+                <label class="slider-row" style="flex:1;">
+                  <span>Title Size: <strong id="val-header-size">15px</strong></span>
+                  <input id="opt-header-size" type="range" min="11" max="24" step="1" value="15" />
+                </label>
+                <input id="opt-header-color" type="color" value="#facc15" class="color-pick" title="Custom Title Color" />
+              </div>
+            </div>
+            <div class="grid-2" style="align-items:center;">
+              <label class="slider-row">
+                <span>Title ↔ Car Gap: <strong id="val-header-gap">18px</strong></span>
+                <input id="opt-header-gap" type="range" min="8" max="36" step="1" value="18" />
               </label>
+              <div class="row" style="justify-content:flex-end;">
+                <button id="btn-reset-header" type="button" class="btn-chip">↺ Reset Header</button>
+              </div>
             </div>
             <div class="grid-2">
-              <label class="mini-label">Moving Border Theme
+              <label class="mini-label">Frame Border (Dark Focus)
                 <select id="opt-border-style">
-                  <option value="cyan_gold" selected>🔄 Moving Cyan → Gold</option>
-                  <option value="sunset">🔄 Moving Sunset Neon</option>
-                  <option value="neon_green">🔄 Moving Emerald → Cyan</option>
-                  <option value="tricolor">🔄 Moving Tricolor</option>
+                  <option value="dark_obsidian" selected>🌑 Dark Obsidian Gold (Focus)</option>
+                  <option value="dark_slate">🖤 Midnight Slate Shimmer</option>
+                  <option value="dark_emerald">🌲 Deep Emerald Shadow</option>
+                  <option value="cyan_gold">💎 Subtle Cyan → Gold</option>
+                  <option value="tricolor">🇮🇳 Muted Tricolor</option>
                   <option value="none">Off (No Border)</option>
                 </select>
               </label>
               <label class="slider-row" style="justify-content:center;">
-                <span>Border Width: <strong id="val-border-w">5px</strong></span>
-                <input id="opt-border-width" type="range" min="2" max="10" step="1" value="5" />
+                <span>Border Width: <strong id="val-border-w">3px</strong></span>
+                <input id="opt-border-width" type="range" min="1" max="8" step="1" value="3" />
               </label>
             </div>
             <hr class="sep" />
@@ -531,10 +545,54 @@
               <small class="hint">Preview में Happy Kids को ड्रैग करके या 📍 Pick से Exact जगह सेट करें।</small>
             </div>
 
+            <!-- Header Quick Unlock & Fine-Tune -->
             <div class="pane-card">
-              <label class="label">🏁 End Summary Card Text</label>
+              <div class="row-between">
+                <label class="label">🎯 Header Bar Position &amp; Gap</label>
+                <div class="row" style="gap:4px;">
+                  <button id="btn-unlock-header" type="button" class="btn-chip" title="Header को Preview में ड्रैग करने के लिए अनलॉक करें">🔒 Locked</button>
+                  <button id="btn-reset-header-2" type="button" class="btn-chip" title="Header पोज़ीशन रीसेट करें">↺</button>
+                </div>
+              </div>
+              <small class="hint">Unlock दबाकर Preview में टॉप Header को माउस से कहीं भी ड्रैग करें।</small>
+            </div>
+
+            <!-- Multi-Line End Summary Card with Size & Save -->
+            <div class="pane-card">
+              <div class="row-between">
+                <label class="label">🏁 End Summary Card</label>
+                <button id="btn-save-summary" type="button" class="btn-chip active">💾 Save</button>
+              </div>
               <input id="summary-title" type="text" value="सफर पूरा हुआ!" placeholder="Summary Title..." />
-              <input id="summary-text" type="text" value="जौनपुर शाही पुल से गुजर ताल तक की यात्रा" placeholder="Summary Subtitle..." />
+              <textarea id="summary-text" rows="2" placeholder="Detail text (नई लाइन के लिए Enter दबाएँ)...">जौनपुर शाही पुल से गुजर ताल तक की यात्रा</textarea>
+              <label class="slider-row">
+                <span>Detail Text Size: <strong id="val-summary-size">12.5px</strong></span>
+                <input id="opt-summary-size" type="range" min="9.5" max="20" step="0.5" value="12.5" />
+              </label>
+            </div>
+
+            <!-- Dedicated Saved Trips (Local) + JSON Export/Import -->
+            <div class="pane-card pane-cyan">
+              <label class="label" style="color:var(--accent);">💾 Saved Trips &amp; Backup (Stops + Places)</label>
+              <div class="row">
+                <input id="trip-save-name" type="text" placeholder="Trip का नाम लिखें..." />
+                <button id="btn-save-trip" type="button" class="btn-chip active">💾 Save</button>
+              </div>
+              <div class="row">
+                <select id="saved-trips-select" style="flex:1;">
+                  <option value="">-- Saved Trips (0) --</option>
+                </select>
+                <button id="btn-load-trip" type="button" class="btn-chip">📂 Load</button>
+                <button id="btn-del-trip" type="button" class="btn-x" title="Delete Saved Trip">✕</button>
+              </div>
+              <div class="grid-2">
+                <button id="btn-export-trip-json" type="button" class="btn-chip full-btn" style="border-color:var(--green); color:#86efac;">⬇ Export JSON</button>
+                <label class="btn-chip full-btn" style="cursor:pointer; border-color:var(--gold); color:#fde047;">
+                  ⬆ Import JSON
+                  <input id="import-trip-json" type="file" accept=".json,application/json" class="hidden" />
+                </label>
+              </div>
+              <small class="hint">Export से `.json` फ़ाइल फ़ोन/PC में डाउनलोड होगी — Import से तुरंत पूरा Trip + Stops + Places लोड हो जाएगा।</small>
             </div>
           </div>
 
@@ -690,75 +748,76 @@
             <span class="dot"></span> <span id="rec-text">Exporting...</span>
           </div>
         </div>
-        <!-- Collapsible Multi-Layer NLE Studio Timeline (Camera + Media/Images + Text) -->
+        <!-- Clean, Compact Studio Timeline (Single Active Layer View so Preview Stays Big) -->
         <div id="cam-timeline-panel" class="cam-panel">
           <div class="cam-head">
             <div class="cam-head-left">
-              <button id="btn-cam-collapse" type="button" class="btn-cam-toggle" title="Expand / Collapse Studio Timeline">
-                <span>🎬 Studio Timeline</span>
+              <button id="btn-cam-collapse" type="button" class="btn-cam-toggle" title="Expand / Collapse Timeline">
+                <span>🎬 Timeline</span>
                 <span id="cam-collapse-arrow">▴</span>
               </button>
-              <label class="cam-switch" title="OFF = 100% Steady Camera (No extra movement)">
+              <label class="cam-switch" title="OFF = 100% Steady Camera">
                 <input id="opt-cam-director" type="checkbox" />
-                <span>Camera Director</span>
+                <span>Cam Director</span>
               </label>
+              <div class="tl-layer-tabs">
+                <button type="button" class="tl-layer-tab active" data-layer="camera">🎥 Cam</button>
+                <button type="button" class="tl-layer-tab" data-layer="media">🖼️ Media</button>
+                <button type="button" class="tl-layer-tab" data-layer="text">📝 Text</button>
+              </div>
             </div>
             <div class="cam-head-right">
-              <label class="btn-chip" style="cursor:pointer; border-color:var(--orange); color:#fdba74;">
-                🖼️ + Image
-                <input id="tl-add-image-file" type="file" accept="image/*,video/*" class="hidden" />
-              </label>
-              <button id="btn-tl-add-text" type="button" class="btn-chip" style="border-color:var(--green); color:#86efac;">📝 + Text</button>
-              <button id="btn-cam-add" type="button" class="btn-chip">+ Cam</button>
-              <button id="btn-cam-auto" type="button" class="btn-chip cam-preset-btn">✨ Auto Cam</button>
-              <button id="btn-cam-cutaway" type="button" class="btn-chip cam-preset-btn">🎬 3.5s</button>
-              <button id="btn-cam-reels" type="button" class="btn-chip cam-preset-btn">⚡ Reels</button>
+              <div id="tl-cam-actions" class="row" style="gap:4px;">
+                <button id="btn-cam-add" type="button" class="btn-chip">+ Block</button>
+                <button id="btn-cam-auto" type="button" class="btn-chip cam-preset-btn">✨ Auto</button>
+                <button id="btn-cam-reels" type="button" class="btn-chip cam-preset-btn">⚡ Reels</button>
+                <button id="btn-toggle-cam-ai" type="button" class="btn-chip" style="border-color:var(--accent); color:var(--accent);">🤖 AI</button>
+              </div>
+              <div id="tl-media-actions" class="row hidden" style="gap:4px;">
+                <label class="btn-chip" style="cursor:pointer; border-color:var(--orange); color:#fdba74;">
+                  🖼️ + Add Image / Video
+                  <input id="tl-add-image-file" type="file" accept="image/*,video/*" class="hidden" />
+                </label>
+              </div>
+              <div id="tl-text-actions" class="row hidden" style="gap:4px;">
+                <button id="btn-tl-add-text" type="button" class="btn-chip" style="border-color:var(--green); color:#86efac;">📝 + Add Text</button>
+              </div>
             </div>
           </div>
 
           <div id="cam-timeline-body" class="cam-body hidden">
-            <div class="cam-ai-bar">
-              <input id="cam-ai-prompt" type="text" placeholder="🤖 AI Camera Director: जैसे '0–40% fast, मोड़ पर slow + close zoom, last में gentle orbit'" />
-              <button id="btn-cam-ai" type="button" class="btn-ai">✨ AI Fit</button>
+            <div id="cam-ai-bar-wrap" class="cam-ai-bar hidden">
+              <input id="cam-ai-prompt" type="text" placeholder="🤖 AI Camera: '0–40% fast, मोड़ पर slow + close zoom, last में orbit'" />
+              <button id="btn-cam-ai" type="button" class="btn-ai">✨ Fit</button>
             </div>
 
-            <div class="tl-ruler-row">
-              <span class="tl-lbl">Time</span>
-              <div id="cam-ruler" class="cam-ruler" title="Click or drag to scrub timeline"></div>
-            </div>
+            <div id="cam-ruler" class="cam-ruler" title="Click or drag to scrub timeline"></div>
 
-            <!-- Layer 1: Camera -->
-            <div id="cam-layer-row" class="tl-layer-row">
-              <span class="tl-lbl">🎥 Cam</span>
+            <!-- Single Active Track Shown at a Time -->
+            <div id="cam-layer-row">
               <div id="cam-blocks-track" class="cam-track">
-                <span class="cam-empty-hint">Camera Director OFF = 100% Steady Camera</span>
+                <span class="cam-empty-hint">Camera Director OFF = 100% Steady Camera (Click ✨ Auto or + Block)</span>
                 <div id="cam-playhead" class="cam-playhead"></div>
               </div>
             </div>
-
-            <!-- Layer 2: Stop Images / Media -->
-            <div class="tl-layer-row">
-              <span class="tl-lbl">🖼️ Media</span>
+            <div id="media-layer-row" class="hidden">
               <div id="media-blocks-track" class="cam-track">
-                <span class="cam-empty-hint">Stop में Image अपलोड करें या ऊपर "+ Image" दबाएँ — Drag से टाइम सेट करें</span>
+                <span class="cam-empty-hint">Stop में Image अपलोड करें या "+ Add Image" दबाएँ — Drag से टाइम सेट करें</span>
                 <div id="media-playhead" class="cam-playhead"></div>
               </div>
             </div>
-
-            <!-- Layer 3: Text Captions -->
-            <div class="tl-layer-row">
-              <span class="tl-lbl">📝 Text</span>
+            <div id="text-layer-row" class="hidden">
               <div id="text-blocks-track" class="cam-track">
-                <span class="cam-empty-hint">"+ Text" दबाकर टेक्स्ट जोड़ें — Preview में Drag करके पोज़ीशन सेट करें</span>
+                <span class="cam-empty-hint">"+ Add Text" दबाकर टेक्स्ट जोड़ें — Preview में Drag करके सेट करें</span>
                 <div id="text-playhead" class="cam-playhead"></div>
               </div>
             </div>
 
             <!-- Inspector 1: Camera Block -->
             <div id="cam-inspector" class="cam-inspector hidden">
-              <label class="cam-ins-field"><span>Start (s)</span><input id="cam-ins-start" type="number" step="0.5" min="0" /></label>
-              <label class="cam-ins-field"><span>Dur (s)</span><input id="cam-ins-dur" type="number" step="0.5" min="0.8" /></label>
-              <label class="cam-ins-field cam-ins-wide"><span>Angle Preset</span>
+              <label class="cam-ins-field"><span>Start</span><input id="cam-ins-start" type="number" step="0.5" min="0" /></label>
+              <label class="cam-ins-field"><span>Dur</span><input id="cam-ins-dur" type="number" step="0.5" min="0.8" /></label>
+              <label class="cam-ins-field cam-ins-wide"><span>Preset</span>
                 <select id="cam-ins-preset">
                   <option value="follow_close">Smooth Follow</option>
                   <option value="wide_overview">High Overview</option>
@@ -772,33 +831,36 @@
               <label class="cam-ins-field cam-ins-slider"><span>Zoom <strong id="cam-ins-zoom-val">+0.0</strong></span><input id="cam-ins-zoom" type="range" min="-2.5" max="2.5" step="0.1" value="0" /></label>
               <label class="cam-ins-field cam-ins-slider"><span>Pitch <strong id="cam-ins-pitch-val">48°</strong></span><input id="cam-ins-pitch" type="range" min="0" max="75" step="1" value="48" /></label>
               <label class="cam-ins-field cam-ins-slider"><span>Bearing <strong id="cam-ins-bearing-val">0°</strong></span><input id="cam-ins-bearing" type="range" min="-180" max="180" step="5" value="0" /></label>
-              <label class="cam-ins-field cam-ins-wide"><span>Transition</span>
-                <select id="cam-ins-trans"><option value="smooth">Smooth Ease</option><option value="cut">Hard Cut</option></select>
+              <label class="cam-ins-field" style="width:88px;"><span>Trans</span>
+                <select id="cam-ins-trans"><option value="smooth">Smooth</option><option value="cut">Cut</option></select>
               </label>
-              <button id="btn-cam-del" type="button" class="btn-x" title="Delete Camera Block">✕</button>
+              <button id="btn-cam-del" type="button" class="btn-x" title="Delete Block">🗑</button>
+              <button id="btn-cam-ins-close" type="button" class="btn-chip" title="Close Inspector">Done</button>
             </div>
 
-            <!-- Inspector 2: Media (Image / Video) Block -->
+            <!-- Inspector 2: Media Block -->
             <div id="media-inspector" class="cam-inspector hidden">
-              <label class="cam-ins-field"><span>Start (s)</span><input id="med-ins-start" type="number" step="0.2" min="0" /></label>
-              <label class="cam-ins-field"><span>Dur (s)</span><input id="med-ins-dur" type="number" step="0.2" min="0.5" /></label>
+              <label class="cam-ins-field"><span>Start</span><input id="med-ins-start" type="number" step="0.2" min="0" /></label>
+              <label class="cam-ins-field"><span>Dur</span><input id="med-ins-dur" type="number" step="0.2" min="0.5" /></label>
               <label class="cam-ins-field cam-ins-slider"><span>Size <strong id="med-ins-size-val">56%</strong></span><input id="med-ins-size" type="range" min="20" max="95" step="2" value="56" /></label>
               <button id="btn-med-center" type="button" class="btn-chip">◎ Center</button>
-              <span class="hint" style="flex:1;">✋ Preview में इमेज को माउस से ड्रैग करके सही जगह सेट करें</span>
-              <button id="btn-med-del" type="button" class="btn-x" title="Delete Media Block">✕</button>
+              <span class="hint" style="flex:1;">✋ Preview में Drag करें</span>
+              <button id="btn-med-del" type="button" class="btn-x" title="Delete Media">🗑</button>
+              <button id="btn-med-ins-close" type="button" class="btn-chip">Done</button>
             </div>
 
             <!-- Inspector 3: Text Block -->
             <div id="text-inspector" class="cam-inspector hidden">
-              <label class="cam-ins-field"><span>Start (s)</span><input id="txt-ins-start" type="number" step="0.2" min="0" /></label>
-              <label class="cam-ins-field"><span>Dur (s)</span><input id="txt-ins-dur" type="number" step="0.2" min="0.5" /></label>
-              <label class="cam-ins-field" style="width:160px;"><span>Text</span><input id="txt-ins-content" type="text" placeholder="टेक्स्ट लिखें..." /></label>
+              <label class="cam-ins-field"><span>Start</span><input id="txt-ins-start" type="number" step="0.2" min="0" /></label>
+              <label class="cam-ins-field"><span>Dur</span><input id="txt-ins-dur" type="number" step="0.2" min="0.5" /></label>
+              <label class="cam-ins-field" style="width:150px;"><span>Text</span><input id="txt-ins-content" type="text" placeholder="टेक्स्ट..." /></label>
               <label class="cam-ins-field cam-ins-slider"><span>Font <strong id="txt-ins-size-val">15px</strong></span><input id="txt-ins-size" type="range" min="10" max="28" step="1" value="15" /></label>
-              <label class="cam-ins-field" style="width:48px;"><span>Color</span><input id="txt-ins-color" type="color" value="#fef08a" style="width:36px;height:22px;padding:0;border:none;background:none;cursor:pointer;" /></label>
-              <label class="cam-ins-field" style="width:86px;"><span>Style</span>
-                <select id="txt-ins-style"><option value="pill">Dark Pill</option><option value="gold">Gold Box</option><option value="clean">Clean Halo</option></select>
+              <label class="cam-ins-field" style="width:42px;"><span>Color</span><input id="txt-ins-color" type="color" value="#fef08a" style="width:32px;height:22px;padding:0;border:none;background:none;cursor:pointer;" /></label>
+              <label class="cam-ins-field" style="width:80px;"><span>Style</span>
+                <select id="txt-ins-style"><option value="pill">Pill</option><option value="gold">Gold</option><option value="clean">Halo</option></select>
               </label>
-              <button id="btn-txt-del" type="button" class="btn-x" title="Delete Text Block">✕</button>
+              <button id="btn-txt-del" type="button" class="btn-x" title="Delete Text">🗑</button>
+              <button id="btn-txt-ins-close" type="button" class="btn-chip">Done</button>
             </div>
           </div>
         </div>

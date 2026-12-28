@@ -3,6 +3,14 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createCameraDirector } from './cameraDirector.js';
 import { createSoundEngine } from './soundEngine.js';
 import { attachSmartSearch } from './smartSearch.js';
+import {
+  serializeTrip,
+  listSavedTrips,
+  saveTripLocal,
+  deleteTripLocal,
+  exportTripJsonFile,
+  parseImportedTripJson
+} from './projectStore.js';
 
 (function () {
   const $ = (id) => document.getElementById(id);
@@ -45,10 +53,15 @@ import { attachSmartSearch } from './smartSearch.js';
     geminiKey: localStorage.getItem('mapstudio_gemini_key') || '',
     geminiModel: localStorage.getItem('mapstudio_gemini_model') || 'gemini-2.5-flash',
 
-    // Header Title Controls
+    // Header Title & Position Controls
     headerTitle: '',           // Empty => Auto "Start ➔ End"
-    headerGrad: 'royal_gold',  // 'royal_gold'|'cyan_gold'|'sunset_fire'|'emerald_gold'|'pure_white'
+    headerGrad: 'royal_gold',  // 'royal_gold'|'cyan_gold'|'sunset_fire'|'emerald_gold'|'pure_white'|'custom'
+    headerColor: '#facc15',
     headerSize: 15,
+    headerGap: 18,             // Vertical gap (px) between Title and Car Track
+    headerXPct: 50,
+    headerYPx: 10,
+    headerUnlocked: false,
 
     start: { lat: 25.74944, lng: 82.68494, name: 'जौनपुर शाही पुल', pinImg: null, offX: 0, offY: 0 },
     end: { lat: 25.96654, lng: 82.65333, name: 'गुजर ताल, जौनपुर', pinImg: null, offX: 0, offY: 0 },
@@ -88,8 +101,8 @@ import { attachSmartSearch } from './smartSearch.js';
     cameraMode: 'follow',
     showCompass: true,
     showTopBar: true,
-    borderStyle: 'cyan_gold',
-    borderWidth: 5,
+    borderStyle: 'dark_obsidian',
+    borderWidth: 3,
 
     showLandmarks: true,
     dblClickPin: true,
@@ -114,15 +127,13 @@ import { attachSmartSearch } from './smartSearch.js';
     confettiTheme: 'festive_deluxe',
     summaryTitle: 'सफर पूरा हुआ!',
     summaryText: 'जौनपुर शाही पुल से गुजर ताल तक की यात्रा',
+    summaryDetailSize: 12.5,
     summaryXPct: 50,
     summaryYPct: 80,
     exportFps: 30,
     expStartSec: 0,
     expLengthSec: 31,
-    landmarks: [
-      { id: 'lm_1', name: 'शाही किला, जौनपुर', lat: 25.7528, lng: 82.6881, visible: true, scale: 1.0, prop: null, propSize: 1.4, propTriggerKm: 1.5 },
-      { id: 'lm_2', name: 'गोमती नदी', lat: 25.7475, lng: 82.6820, visible: true, scale: 1.0, prop: null, propSize: 1.4, propTriggerKm: 1.5 }
-    ],
+    landmarks: [],
     stops: [],
     clips: [],
     routeTable: null
@@ -166,6 +177,7 @@ import { attachSmartSearch } from './smartSearch.js';
   let lastEndPinRect = null;
   let lastKidsRect = null;
   let lastFlagRect = null;
+  let lastHeaderRect = null;
   let lastTimelineMediaRects = [];
   let lastTimelineTextRects = [];
   let dragItemRef = null;
@@ -288,13 +300,19 @@ import { attachSmartSearch } from './smartSearch.js';
     }
   }
 
-  function renderSharedPropGlb(prop, sec, tiltDeg = 42, spinY = 0) {
+  function renderSharedPropGlb(prop, sec, tiltDeg = 42, spinY = 0, straightFront = false) {
     if (!prop || prop.type !== 'glb' || !prop.scene) return null;
     if (prop.root) prop.root.rotation.set(0, spinY, 0);
-    const tiltRad = THREE.MathUtils.degToRad(Math.max(18, Math.min(72, tiltDeg)));
-    const dist = 3.5;
-    propCamera.position.set(0, Math.cos(tiltRad) * dist * 0.85, Math.sin(tiltRad) * dist);
-    propCamera.lookAt(0, 0, 0);
+    if (straightFront) {
+      // Exact front-facing camera with ZERO tilt so uploaded .GLB flags stay upright exactly as created!
+      propCamera.position.set(0, 0, 3.15);
+      propCamera.lookAt(0, 0, 0);
+    } else {
+      const tiltRad = THREE.MathUtils.degToRad(Math.max(18, Math.min(72, tiltDeg)));
+      const dist = 3.5;
+      propCamera.position.set(0, Math.cos(tiltRad) * dist * 0.85, Math.sin(tiltRad) * dist);
+      propCamera.lookAt(0, 0, 0);
+    }
     if (prop.mixer) {
       const dt = Math.min(0.1, Math.max(0, sec - (prop.clockPrev || 0)));
       prop.mixer.update(dt);
@@ -2272,46 +2290,49 @@ Rules:
     c.restore();
   }
 
-  // ---- UPGRADED: True Moving/Traveling Conic Gradient Border ----
+  // ---- UPGRADED: Darker Focus-Preserving Subtle Moving Border ----
   function drawFlowingWaveBorder(c, w, h, sec) {
     if (state.borderStyle === 'none') return;
-    const bw = Math.max(2, state.borderWidth);
-    const angle = (sec * 1.55) % (Math.PI * 2);
+    const bw = Math.max(1, state.borderWidth);
+    const angle = (sec * 1.15) % (Math.PI * 2);
 
     c.save();
     let strokeStyle;
     if (typeof c.createConicGradient === 'function') {
       const grad = c.createConicGradient(angle, w / 2, h / 2);
-      if (state.borderStyle === 'cyan_gold') {
-        grad.addColorStop(0.00, '#00e5ff');
-        grad.addColorStop(0.25, '#facc15');
-        grad.addColorStop(0.50, '#22c55e');
-        grad.addColorStop(0.75, '#facc15');
-        grad.addColorStop(1.00, '#00e5ff');
-      } else if (state.borderStyle === 'sunset') {
-        grad.addColorStop(0.00, '#f97316');
-        grad.addColorStop(0.25, '#facc15');
-        grad.addColorStop(0.50, '#ec4899');
-        grad.addColorStop(0.75, '#a855f7');
-        grad.addColorStop(1.00, '#f97316');
-      } else if (state.borderStyle === 'neon_green') {
-        grad.addColorStop(0.00, '#22c55e');
-        grad.addColorStop(0.30, '#facc15');
-        grad.addColorStop(0.60, '#00e5ff');
-        grad.addColorStop(1.00, '#22c55e');
+      if (state.borderStyle === 'dark_obsidian') {
+        grad.addColorStop(0.00, '#090e1a');
+        grad.addColorStop(0.25, '#6b4f12');
+        grad.addColorStop(0.50, '#111827');
+        grad.addColorStop(0.75, '#47360d');
+        grad.addColorStop(1.00, '#090e1a');
+      } else if (state.borderStyle === 'dark_slate') {
+        grad.addColorStop(0.00, '#070b14');
+        grad.addColorStop(0.30, '#1e293b');
+        grad.addColorStop(0.60, '#0f172a');
+        grad.addColorStop(0.85, '#334155');
+        grad.addColorStop(1.00, '#070b14');
+      } else if (state.borderStyle === 'dark_emerald') {
+        grad.addColorStop(0.00, '#061510');
+        grad.addColorStop(0.30, '#14532d');
+        grad.addColorStop(0.60, '#0a1914');
+        grad.addColorStop(0.85, '#166534');
+        grad.addColorStop(1.00, '#061510');
+      } else if (state.borderStyle === 'cyan_gold') {
+        grad.addColorStop(0.00, '#0e4f5c');
+        grad.addColorStop(0.28, '#85640f');
+        grad.addColorStop(0.55, '#114d29');
+        grad.addColorStop(0.80, '#85640f');
+        grad.addColorStop(1.00, '#0e4f5c');
       } else {
-        grad.addColorStop(0.00, '#ff9933');
-        grad.addColorStop(0.33, '#ffffff');
-        grad.addColorStop(0.66, '#138808');
-        grad.addColorStop(1.00, '#ff9933');
+        grad.addColorStop(0.00, '#7c3f0b');
+        grad.addColorStop(0.33, '#64748b');
+        grad.addColorStop(0.66, '#0f4c14');
+        grad.addColorStop(1.00, '#7c3f0b');
       }
       strokeStyle = grad;
     } else {
-      const grad = c.createLinearGradient(0, 0, w, h);
-      grad.addColorStop(0, '#00e5ff');
-      grad.addColorStop(0.5, '#facc15');
-      grad.addColorStop(1, '#22c55e');
-      strokeStyle = grad;
+      strokeStyle = '#1e293b';
     }
 
     c.strokeStyle = strokeStyle;
@@ -2322,6 +2343,7 @@ Rules:
 
   // ---- UPGRADED: Top Header with Big Bold Golden Title + 0 under Start & Total KM/Mi under End ----
   function makeTitleGradient(c, x1, x2) {
+    if (state.headerGrad === 'custom') return state.headerColor || '#facc15';
     const g = c.createLinearGradient(x1, 0, x2, 0);
     if (state.headerGrad === 'cyan_gold') {
       g.addColorStop(0, '#00e5ff'); g.addColorStop(0.5, '#facc15'); g.addColorStop(1, '#4ade80');
@@ -2332,45 +2354,51 @@ Rules:
     } else if (state.headerGrad === 'pure_white') {
       g.addColorStop(0, '#ffffff'); g.addColorStop(1, '#e2e8f0');
     } else {
-      // royal_gold
       g.addColorStop(0, '#fef08a'); g.addColorStop(0.45, '#facc15'); g.addColorStop(0.75, '#f59e0b'); g.addColorStop(1, '#fef08a');
     }
     return g;
   }
 
-  function drawTopDistanceBar(c, w, curKm, totalKm, driveFrac) {
-    if (!state.showTopBar) return;
+  function drawTopDistanceBar(c, w, hCanvas, curKm, totalKm, driveFrac) {
+    lastHeaderRect = null;
+    if (!state.showTopBar) return 10;
     const padX = 12;
     const barW = Math.min(w - padX * 2, 376);
-    const x = (w - barW) / 2;
-    const y = 10;
     const fs = Math.max(11, Math.min(24, state.headerSize));
-    const h = Math.round(48 + Math.max(0, fs - 13) * 1.15);
+    const gap = Math.max(8, Math.min(36, state.headerGap || 18));
+    const h = Math.round(fs + gap + 28);
+
+    const centerX = w * ((state.headerXPct ?? 50) / 100);
+    const x = Math.max(6, Math.min(w - barW - 6, Math.round(centerX - barW / 2)));
+    const y = Math.max(6, Math.min(hCanvas - h - 10, Math.round(state.headerYPx ?? 10)));
+    lastHeaderRect = { cx: x, cy: y, cw: barW, ch: h };
 
     c.save();
     c.fillStyle = 'rgba(7, 11, 20, 0.88)';
-    c.strokeStyle = 'rgba(250, 204, 21, 0.34)';
-    c.lineWidth = 1.25;
+    c.strokeStyle = (!exporting && state.headerUnlocked) ? '#00e5ff' : 'rgba(250, 204, 21, 0.34)';
+    c.lineWidth = (!exporting && state.headerUnlocked) ? 2.2 : 1.25;
+    if (!exporting && state.headerUnlocked) c.setLineDash([5, 3]);
     c.beginPath(); c.roundRect(x, y, barW, h, 13); c.fill(); c.stroke();
+    c.setLineDash([]);
 
-    // 1. Big Bold Golden Header Title (Start ➔ End)
+    // 1. Big Bold Header Title (Start ➔ End)
     const titleStr = (state.headerTitle && state.headerTitle.trim())
       ? state.headerTitle.trim()
       : `${state.start.name} ➔ ${state.end.name}`;
-    const titleY = y + Math.round(fs * 0.85) + 4;
+    const titleY = y + Math.round(fs * 0.72) + 5;
     c.font = `800 ${fs}px "Noto Sans Devanagari", "Poppins", "Inter", sans-serif`;
     c.textAlign = 'center';
     c.textBaseline = 'middle';
     c.shadowColor = 'rgba(0,0,0,0.85)';
     c.shadowBlur = 5;
     c.fillStyle = makeTitleGradient(c, x + 16, x + barW - 16);
-    c.fillText(titleStr, w / 2, titleY, barW - 20);
+    c.fillText(titleStr, x + barW / 2, titleY, barW - 20);
     c.shadowBlur = 0;
 
-    // 2. Road Track Progress Bar
+    // 2. Road Track Progress Bar positioned cleanly by state.headerGap below Title!
     const lineX1 = x + 22;
     const lineX2 = x + barW - 22;
-    const lineY = y + h - 20;
+    const lineY = titleY + Math.round(fs * 0.45) + gap;
 
     c.strokeStyle = '#334155';
     c.lineWidth = 7;
@@ -2392,7 +2420,7 @@ Rules:
     drawMapPin(c, lineX2, lineY + 1, '#ef4444');
 
     // 3. "0" under Start Pin & Total KM/Miles under End Pin + Live counter centered below
-    const labelY = y + h - 7;
+    const labelY = lineY + 13;
     c.font = '800 9.5px Inter, sans-serif';
     c.fillStyle = '#86efac';
     c.textAlign = 'left';
@@ -2407,7 +2435,7 @@ Rules:
       : `${Math.round(curKm)} km`;
     c.fillStyle = '#7dd3fc';
     c.textAlign = 'center';
-    c.fillText(curStr, w / 2, labelY);
+    c.fillText(curStr, x + barW / 2, labelY);
 
     // 4. Mini Vehicle Icon on Progress Bar
     c.save();
@@ -2474,7 +2502,7 @@ Rules:
     if (state.flagCountry === 'custom' && state.flagCustom) {
       const sz = Math.round(62 * sc);
       if (state.flagCustom.type === 'glb') {
-        const snap = renderSharedPropGlb(state.flagCustom, sec, 24, Math.sin(sec * 1.6) * 0.28);
+        const snap = renderSharedPropGlb(state.flagCustom, sec, 0, 0, true);
         if (snap) c.drawImage(snap, x - 4, y - 4, sz, sz);
       } else if (state.flagCustom.img) {
         const im = state.flagCustom.img;
@@ -2562,20 +2590,27 @@ Rules:
     c.restore();
   }
 
-  // ---- UPGRADED: Premium Bold End Summary Card (Auto KM/Miles + Metallic Gold Accent) ----
+  // ---- UPGRADED: Multi-Line Premium End Summary Card with Custom Detail Size ----
   function drawEndSummaryCard(c, w, h, endHoldFrac, totalKm) {
     lastSummaryRect = null;
     if (!state.showSummary || endHoldFrac <= 0) return;
     const alpha = Math.min(1, endHoldFrac * 2.5);
+    const preset = REGION_PRESETS[state.region] || REGION_PRESETS.india_hi;
+
+    const rawDetail = (state.summaryText || `${state.start.name} ➔ ${state.end.name}`).trim();
+    const lines = rawDetail.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    if (!lines.length) lines.push(`${state.start.name} ➔ ${state.end.name}`);
+
+    const detailFs = Math.max(9.5, Math.min(20, state.summaryDetailSize || 12.5));
+    const lineH = Math.round(detailFs * 1.42);
     const cardW = Math.min(w - 28, 344);
-    const cardH = 102;
+    const cardH = Math.round(78 + lines.length * lineH);
+
     let cx = Math.round((w * (state.summaryXPct / 100)) - cardW / 2);
     let cy = Math.round((h * (state.summaryYPct / 100)) - cardH / 2);
     cx = Math.max(10, Math.min(w - cardW - 10, cx));
     cy = Math.max(66, Math.min(h - cardH - 18, cy));
     lastSummaryRect = { cx, cy, cw: cardW, ch: cardH };
-
-    const preset = REGION_PRESETS[state.region] || REGION_PRESETS.india_hi;
 
     c.save();
     c.globalAlpha = alpha;
@@ -2589,16 +2624,14 @@ Rules:
     c.beginPath(); c.roundRect(cx, cy, cardW, cardH, 16); c.fill();
     c.shadowBlur = 0;
 
-    // Metallic Gold-Cyan Border
     const brdGrad = c.createLinearGradient(cx, cy, cx + cardW, cy + cardH);
     brdGrad.addColorStop(0, '#facc15');
     brdGrad.addColorStop(0.5, '#00e5ff');
     brdGrad.addColorStop(1, '#f59e0b');
     c.strokeStyle = brdGrad;
-    c.lineWidth = 2.4;
+    c.lineWidth = 2.2;
     c.beginPath(); c.roundRect(cx, cy, cardW, cardH, 16); c.stroke();
 
-    // Top sheen
     c.fillStyle = 'rgba(250, 204, 21, 0.08)';
     c.beginPath(); c.roundRect(cx + 2, cy + 2, cardW - 4, 30, [14, 14, 0, 0]); c.fill();
 
@@ -2611,31 +2644,35 @@ Rules:
     c.fillStyle = tGrad;
     c.textAlign = 'center';
     c.textBaseline = 'middle';
-    c.fillText(state.summaryTitle || preset.sumTitle, cx + cardW / 2, cy + 24, cardW - 24);
+    c.fillText(state.summaryTitle || preset.sumTitle, cx + cardW / 2, cy + 22, cardW - 24);
 
-    // Crisp White Subtitle
-    c.font = '700 12.8px "Noto Sans Devanagari", "Inter", sans-serif';
+    // Multi-line Crisp White Detail Text
+    c.font = `700 ${detailFs}px "Noto Sans Devanagari", "Inter", sans-serif`;
     c.fillStyle = '#f8fafc';
-    c.fillText(state.summaryText || `${state.start.name} ➔ ${state.end.name}`, cx + cardW / 2, cy + 51, cardW - 24);
+    const firstLineY = cy + 44 + detailFs * 0.25;
+    lines.forEach((ln, idx) => {
+      c.fillText(ln, cx + cardW / 2, firstLineY + idx * lineH, cardW - 24);
+    });
 
-    // Distance Pill Badge
+    // Distance Pill Badge at bottom
     const distBadge = `${preset.totalLabel}: ${fmtDist(totalKm, state.unit === 'mi' ? 1 : 0)}`;
     c.font = '800 12px Inter, sans-serif';
     const bw = Math.min(cardW - 30, c.measureText(distBadge).width + 24);
+    const pillY = cy + cardH - 31;
     c.fillStyle = 'rgba(0, 229, 255, 0.14)';
     c.strokeStyle = 'rgba(0, 229, 255, 0.55)';
     c.lineWidth = 1.2;
-    c.beginPath(); c.roundRect(cx + (cardW - bw) / 2, cy + 68, bw, 23, 99); c.fill(); c.stroke();
+    c.beginPath(); c.roundRect(cx + (cardW - bw) / 2, pillY, bw, 23, 99); c.fill(); c.stroke();
     c.fillStyle = '#7dd3fc';
-    c.fillText(distBadge, cx + cardW / 2, cy + 80);
+    c.fillText(distBadge, cx + cardW / 2, pillY + 12);
     c.restore();
   }
 
-  function drawPhotoPin(c, w, h, baseX, baseY, obj, color) {
+  function drawPhotoPin(c, w, h, baseX, baseY, obj, color, zoomScale = 1.0) {
     if (!obj.name || baseX < -80 || baseX > w + 80 || baseY < -80 || baseY > h + 80) return;
     const x = baseX + (obj.offX || 0);
     const y = baseY + (obj.offY || 0);
-    const s = state.pinSize;
+    const s = state.pinSize * zoomScale;
     const r = Math.round(18 * s);
     const stemH = Math.round(14 * s);
     const cy = y - stemH - r;
@@ -2666,10 +2703,10 @@ Rules:
 
       c.strokeStyle = '#ffffff'; c.lineWidth = 2;
       c.beginPath(); c.arc(x, cy, r, 0, Math.PI * 2); c.stroke();
-      drawTagFixed(c, w, h, x, cy - r - 15, obj.name, color);
+      drawTagFixed(c, w, h, x, cy - r - Math.round(15 * zoomScale), obj.name, color, zoomScale);
     } else {
       drawMapPin(c, x, y, color);
-      drawTagFixed(c, w, h, x, y - 28, obj.name, color);
+      drawTagFixed(c, w, h, x, y - Math.round(28 * zoomScale), obj.name, color, zoomScale);
       rect = { cx: x - 48, cy: y - 44, cw: 96, ch: 46 };
     }
     c.restore();
@@ -3530,20 +3567,23 @@ Rules:
     c.restore();
   }
 
-  function drawTagFixed(c, w, h, x, y, text, color) {
-    if (!text || x < -40 || x > w + 40 || y < -20 || y > h + 20) return;
+  function drawTagFixed(c, w, h, x, y, text, color, scale = 1.0) {
+    if (!text || x < -60 || x > w + 60 || y < -30 || y > h + 30) return;
+    const sc = Math.max(0.85, Math.min(2.1, scale || 1.0));
+    const fs = Math.round(12 * sc);
+    const bh = Math.round(24 * sc);
     c.save();
-    c.font = '700 12px "Noto Sans Devanagari", "Inter", sans-serif';
-    const bw = c.measureText(text).width + 16;
+    c.font = `800 ${fs}px "Noto Sans Devanagari", "Inter", sans-serif`;
+    const bw = c.measureText(text).width + Math.round(16 * sc);
     const bx = x - bw / 2;
-    const by = y - 12;
-    c.fillStyle = 'rgba(9,13,22,0.88)';
+    const by = y - bh / 2;
+    c.fillStyle = 'rgba(9,13,22,0.90)';
     c.strokeStyle = color;
-    c.lineWidth = 1.5;
-    c.beginPath(); c.roundRect(bx, by, bw, 24, 7); c.fill(); c.stroke();
+    c.lineWidth = Math.max(1.5, 1.5 * sc);
+    c.beginPath(); c.roundRect(bx, by, bw, bh, Math.round(7 * sc)); c.fill(); c.stroke();
     c.fillStyle = '#fff';
     c.textAlign = 'center'; c.textBaseline = 'middle';
-    c.fillText(text, bx + bw / 2, by + 12.5);
+    c.fillText(text, bx + bw / 2, by + bh / 2 + 0.5);
     c.restore();
   }
 
@@ -3583,8 +3623,11 @@ Rules:
       drawEnvironmentFx(c, w, h, driveFrac, carX, carY, ang, curSec);
       drawLandmarks(c, w, h, vehLat, vehLng, curSec);
 
-      const endEase = isEndHold ? (1 - Math.pow(1 - Math.min(1, endHoldFrac * 2.2), 3)) : 0;
-      const vehScale = 1.0 + endEase * (state.endSantaScale - 1.0);
+      // Relative zoom-proportional scaling on End Hold so vehicle + destination text grow naturally with ground!
+      const endEase = isEndHold ? (1 - Math.pow(1 - Math.min(1, endHoldFrac * 2.0), 3)) : 0;
+      const zoomDelta = isEndHold ? Math.max(0, smoothZoom - state.zoom) : 0;
+      const relZoomScale = isEndHold ? Math.min(2.1, Math.pow(1.18, zoomDelta)) : 1.0;
+      const vehScale = Math.max(relZoomScale, 1.0 + endEase * (state.endSantaScale - 1.0));
 
       drawHappyKids(c, w, h, curKm, totalKm, isEndHold, endHoldFrac, curSec);
       if (state.routeMode === 'train' || state.vehicle === 'train') {
@@ -3594,8 +3637,8 @@ Rules:
 
       const sPt = map.project([state.start.lng, state.start.lat]);
       const ePt = map.project([state.end.lng, state.end.lat]);
-      lastStartPinRect = drawPhotoPin(c, w, h, sPt.x, sPt.y, state.start, '#22c55e');
-      lastEndPinRect = drawPhotoPin(c, w, h, ePt.x, ePt.y, state.end, '#ef4444');
+      lastStartPinRect = drawPhotoPin(c, w, h, sPt.x, sPt.y, state.start, '#22c55e', 1.0);
+      lastEndPinRect = drawPhotoPin(c, w, h, ePt.x, ePt.y, state.end, '#ef4444', relZoomScale);
 
       state.stops.forEach((st) => {
         if (!st.name && !st.prop) return;
@@ -3697,7 +3740,7 @@ Rules:
     }
 
     drawCompass(c, w, h);
-    const topBottomY = drawTopDistanceBar(c, w, curKm, totalKm, driveFrac);
+    const topBottomY = drawTopDistanceBar(c, w, h, curKm, totalKm, driveFrac);
     drawCountryFlagOverlay(c, w, h, topBottomY, curSec);
     drawStopFactCard(c, w, h, topBottomY, curSec);
 
@@ -4005,6 +4048,12 @@ Rules:
         e.stopPropagation(); e.preventDefault(); return;
       }
     }
+    if (state.headerUnlocked && hitTest(lastHeaderRect, mx, my)) {
+      dragTarget = 'header';
+      dragOffsetX = mx - (lastHeaderRect.cx + lastHeaderRect.cw / 2);
+      dragOffsetY = my - lastHeaderRect.cy;
+      e.stopPropagation(); e.preventDefault(); return;
+    }
     if (hitTest(lastSummaryRect, mx, my)) {
       dragTarget = 'summary';
       dragOffsetX = mx - (lastSummaryRect.cx + lastSummaryRect.cw / 2);
@@ -4057,6 +4106,9 @@ Rules:
     } else if (dragTarget === 'tlText' && dragItemRef) {
       dragItemRef.xPct = Math.max(8, Math.min(92, ((mx - dragOffsetX) / rect.width) * 100));
       dragItemRef.yPct = Math.max(8, Math.min(92, ((my - dragOffsetY) / rect.height) * 100));
+    } else if (dragTarget === 'header') {
+      state.headerXPct = Math.max(15, Math.min(85, ((mx - dragOffsetX) / rect.width) * 100));
+      state.headerYPx = Math.max(6, Math.min(rect.height - 90, my - dragOffsetY));
     } else if (dragTarget === 'summary') {
       state.summaryXPct = Math.max(15, Math.min(85, ((mx - dragOffsetX) / rect.width) * 100));
       state.summaryYPct = Math.max(15, Math.min(88, ((my - dragOffsetY) / rect.height) * 100));
@@ -4784,6 +4836,13 @@ Rules:
     onSpeedChange: () => {
       refreshSpeedProfile();
     },
+    onLayoutResize: () => {
+      if (map && state.activeStep === 2 && !exporting) {
+        map.resize();
+        resizeOverlay();
+        if (state.routeTable) renderAtSec(elapsedSec, true, 0.033);
+      }
+    },
     onToast: (msg) => toast(msg, 3400)
   });
   camDirector.bindEvents();
@@ -4868,6 +4927,243 @@ Rules:
     }
   });
 
+  // ---- Header Color, Gap, Unlock Drag & Reset ----
+  $('opt-header-color').addEventListener('input', (e) => {
+    state.headerColor = e.target.value;
+    state.headerGrad = 'custom';
+    $('opt-header-grad').value = 'custom';
+    if (state.routeTable && !playing && state.activeStep === 2) renderAtSec(elapsedSec, true, 0.033);
+  });
+  $('opt-header-gap').addEventListener('input', (e) => {
+    state.headerGap = Number(e.target.value);
+    $('val-header-gap').textContent = `${state.headerGap}px`;
+    if (state.routeTable && !playing && state.activeStep === 2) renderAtSec(elapsedSec, true, 0.033);
+  });
+  function resetHeaderPos() {
+    state.headerXPct = 50;
+    state.headerYPx = 10;
+    state.headerGap = 18;
+    $('opt-header-gap').value = 18;
+    $('val-header-gap').textContent = '18px';
+    if (state.routeTable && !playing && state.activeStep === 2) renderAtSec(elapsedSec, true, 0.033);
+    toast('✓ Header पोज़ीशन रीसेट हो गई');
+  }
+  $('btn-reset-header').addEventListener('click', resetHeaderPos);
+  $('btn-reset-header-2').addEventListener('click', resetHeaderPos);
+  $('btn-unlock-header').addEventListener('click', () => {
+    state.headerUnlocked = !state.headerUnlocked;
+    $('btn-unlock-header').textContent = state.headerUnlocked ? '🔓 Drag ON' : '🔒 Locked';
+    $('btn-unlock-header').classList.toggle('active', state.headerUnlocked);
+    if (state.routeTable && !playing && state.activeStep === 2) renderAtSec(elapsedSec, true, 0.033);
+    toast(state.headerUnlocked ? '🔓 Header अनलॉक हो गया — अब Preview में ड्रैग करें!' : '🔒 Header लॉक हो गया');
+  });
+
+  // ---- Multi-Line Summary Detail Size & Local Save ----
+  $('opt-summary-size').addEventListener('input', (e) => {
+    state.summaryDetailSize = Number(e.target.value);
+    $('val-summary-size').textContent = `${state.summaryDetailSize.toFixed(1)}px`;
+    if (state.routeTable && !playing && state.activeStep === 2) renderAtSec(elapsedSec, true, 0.033);
+  });
+  $('btn-save-summary').addEventListener('click', () => {
+    state.summaryTitle = $('summary-title').value;
+    state.summaryText = $('summary-text').value;
+    try {
+      localStorage.setItem('mapstudio_last_summary', JSON.stringify({
+        title: state.summaryTitle,
+        text: state.summaryText,
+        detailSize: state.summaryDetailSize
+      }));
+    } catch {}
+    if (state.routeTable && !playing && state.activeStep === 2) renderAtSec(elapsedSec, true, 0.033);
+    toast('✓ Summary Card (Multi-line + Size) सेव हो गया!');
+  });
+  try {
+    const savedSum = JSON.parse(localStorage.getItem('mapstudio_last_summary') || 'null');
+    if (savedSum) {
+      if (savedSum.title) { state.summaryTitle = savedSum.title; $('summary-title').value = savedSum.title; }
+      if (savedSum.text) { state.summaryText = savedSum.text; $('summary-text').value = savedSum.text; }
+      if (savedSum.detailSize) {
+        state.summaryDetailSize = Number(savedSum.detailSize);
+        $('opt-summary-size').value = state.summaryDetailSize;
+        $('val-summary-size').textContent = `${state.summaryDetailSize.toFixed(1)}px`;
+      }
+    }
+  } catch {}
+
+  // ---- Dedicated Saved Trips (Local) + JSON Export/Import ----
+  function refreshSavedTripsDropdown(selectId = null) {
+    const sel = $('saved-trips-select');
+    if (!sel) return;
+    const list = listSavedTrips();
+    sel.innerHTML = `<option value="">-- Saved Trips (${list.length}) --</option>`;
+    list.forEach((t) => {
+      const opt = document.createElement('option');
+      opt.value = t.id;
+      opt.textContent = `${t.name} (${(t.data?.stops || []).length} stops, ${(t.data?.landmarks || []).length} places)`;
+      if (selectId && t.id === selectId) opt.selected = true;
+      sel.appendChild(opt);
+    });
+  }
+
+  function applyLoadedTripData(data, tripLabel = '') {
+    if (!data) return;
+    if (data.region && REGION_PRESETS[data.region]) {
+      $('opt-region').value = data.region;
+      applyRegionPreset(data.region);
+    }
+    if (data.routeMode) setRouteMode(data.routeMode);
+    if (Number.isFinite(data.trainCoaches)) {
+      state.trainCoaches = data.trainCoaches;
+      $('opt-train-coaches').value = data.trainCoaches;
+      $('val-train-coaches').textContent = String(data.trainCoaches);
+    }
+    if (data.start && Number.isFinite(data.start.lat)) {
+      state.start.lat = data.start.lat;
+      state.start.lng = data.start.lng;
+      state.start.name = data.start.name || 'Start';
+      state.start.offX = data.start.offX || 0;
+      state.start.offY = data.start.offY || 0;
+      $('start-input').value = `${state.start.lat.toFixed(5)}, ${state.start.lng.toFixed(5)}`;
+      $('start-name').value = state.start.name;
+      if (startMarker) startMarker.setLngLat([state.start.lng, state.start.lat]);
+    }
+    if (data.end && Number.isFinite(data.end.lat)) {
+      state.end.lat = data.end.lat;
+      state.end.lng = data.end.lng;
+      state.end.name = data.end.name || 'End';
+      state.end.offX = data.end.offX || 0;
+      state.end.offY = data.end.offY || 0;
+      $('end-input').value = `${state.end.lat.toFixed(5)}, ${state.end.lng.toFixed(5)}`;
+      $('end-name').value = state.end.name;
+      if (endMarker) endMarker.setLngLat([state.end.lng, state.end.lat]);
+    }
+    if (data.header) {
+      state.headerTitle = data.header.title || '';
+      state.headerGrad = data.header.grad || 'royal_gold';
+      state.headerColor = data.header.color || '#facc15';
+      state.headerSize = data.header.size || 15;
+      state.headerGap = data.header.gap || 18;
+      state.headerXPct = data.header.xPct ?? 50;
+      state.headerYPx = data.header.yPx ?? 10;
+      $('opt-header-title').value = state.headerTitle;
+      $('opt-header-grad').value = state.headerGrad;
+      $('opt-header-color').value = state.headerColor;
+      $('opt-header-size').value = state.headerSize;
+      $('val-header-size').textContent = `${state.headerSize}px`;
+      $('opt-header-gap').value = state.headerGap;
+      $('val-header-gap').textContent = `${state.headerGap}px`;
+    }
+    if (data.summary) {
+      state.showSummary = data.summary.show !== false;
+      state.summaryTitle = data.summary.title || '';
+      state.summaryText = data.summary.text || '';
+      state.summaryDetailSize = data.summary.detailSize || 12.5;
+      state.summaryXPct = data.summary.xPct ?? 50;
+      state.summaryYPct = data.summary.yPct ?? 80;
+      $('opt-summary').checked = state.showSummary;
+      $('summary-title').value = state.summaryTitle;
+      $('summary-text').value = state.summaryText;
+      $('opt-summary-size').value = state.summaryDetailSize;
+      $('val-summary-size').textContent = `${state.summaryDetailSize.toFixed(1)}px`;
+    }
+    if (Array.isArray(data.stops)) {
+      state.stops = data.stops.map((s, idx) => ({
+        id: s.id || `s_${Date.now()}_${idx}`,
+        name: s.name || '',
+        fact: s.fact || '',
+        km: Number(s.km) || 1,
+        lat: Number.isFinite(s.lat) ? s.lat : null,
+        lng: Number.isFinite(s.lng) ? s.lng : null,
+        color: s.color || 'yellow',
+        confetti: Boolean(s.confetti),
+        action: s.action || 'pass',
+        prop: null,
+        propSize: s.propSize || 1.5,
+        propTriggerKm: s.propTriggerKm || 1.0
+      }));
+    }
+    if (Array.isArray(data.landmarks)) {
+      state.landmarks = data.landmarks.map((l, idx) => ({
+        id: l.id || `lm_${Date.now()}_${idx}`,
+        name: l.name || '',
+        lat: Number(l.lat),
+        lng: Number(l.lng),
+        visible: l.visible !== false,
+        scale: l.scale || 1.0,
+        prop: null,
+        propSize: l.propSize || 1.5,
+        propTriggerKm: l.propTriggerKm || 1.5
+      })).filter((l) => Number.isFinite(l.lat) && Number.isFinite(l.lng));
+    }
+    if (data.camera) {
+      camDirector.loadState(data.camera);
+    }
+
+    renderStopsList();
+    renderLandmarksList();
+    syncInteractiveMarkers();
+    if (tripLabel) $('trip-save-name').value = tripLabel;
+    toast(`✓ "${tripLabel || 'Trip'}" लोड हो गया! अब "Route बनाएँ & Play करें" दबाएँ।`, 3400);
+  }
+
+  $('btn-save-trip').addEventListener('click', () => {
+    state.start.name = $('start-name').value.trim() || state.start.name;
+    state.end.name = $('end-name').value.trim() || state.end.name;
+    state.summaryTitle = $('summary-title').value;
+    state.summaryText = $('summary-text').value;
+    const name = $('trip-save-name').value.trim() || `${state.start.name} → ${state.end.name}`;
+    const payload = serializeTrip(state, camDirector);
+    const saved = saveTripLocal(name, payload);
+    $('trip-save-name').value = saved.name;
+    refreshSavedTripsDropdown(saved.id);
+    toast(`💾 "${saved.name}" लोकली सेव हो गया!`);
+  });
+
+  $('btn-load-trip').addEventListener('click', () => {
+    const id = $('saved-trips-select').value;
+    if (!id) { toast('पहले कोई Saved Trip चुनें'); return; }
+    const found = listSavedTrips().find((t) => t.id === id);
+    if (found) applyLoadedTripData(found.data, found.name);
+  });
+
+  $('btn-del-trip').addEventListener('click', () => {
+    const id = $('saved-trips-select').value;
+    if (!id) return;
+    deleteTripLocal(id);
+    refreshSavedTripsDropdown();
+    toast('Saved Trip हटा दिया गया');
+  });
+
+  $('btn-export-trip-json').addEventListener('click', () => {
+    state.start.name = $('start-name').value.trim() || state.start.name;
+    state.end.name = $('end-name').value.trim() || state.end.name;
+    state.summaryTitle = $('summary-title').value;
+    state.summaryText = $('summary-text').value;
+    const name = $('trip-save-name').value.trim() || `${state.start.name}-to-${state.end.name}`;
+    exportTripJsonFile(name, serializeTrip(state, camDirector));
+    toast('⬇ Trip + Stops + Places (.json) डाउनलोड हो गया!');
+  });
+
+  $('import-trip-json').addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const imported = parseImportedTripJson(String(reader.result || ''));
+        applyLoadedTripData(imported.data, imported.name);
+        // Also save automatically to local Saved Trips list for instant reuse!
+        const saved = saveTripLocal(imported.name, imported.data);
+        refreshSavedTripsDropdown(saved.id);
+      } catch (err) {
+        toast(`Import Error: ${err.message}`, 3800);
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  });
+
+  refreshSavedTripsDropdown();
   syncCompassControl();
   updateExportButtonLabel();
 })();

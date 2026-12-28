@@ -1,4 +1,4 @@
-// Modular Multi-Layer NLE Studio Timeline (Camera + Stop Media/Images + Text Layers)
+// Clean, Compact Multi-Layer Studio Timeline (Single Active Layer View + Toggleable AI Bar)
 // Non-destructive: when Camera Director is OFF, camera evaluation returns null (100% steady camera).
 
 export const CAMERA_PRESETS = {
@@ -21,18 +21,26 @@ function cubicEaseInOut(t) {
   return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
 }
 
-export function createCameraDirector({ getTotalSec, getCurSec, getRouteMeta, getAiConfig, onSeek, onChange, onSpeedChange, onToast }) {
+export function createCameraDirector({ getTotalSec, getCurSec, getRouteMeta, getAiConfig, onSeek, onChange, onSpeedChange, onLayoutResize, onToast }) {
   const director = {
-    enabled: false,         // Camera Director ON/OFF (default OFF => zero unwanted camera movement!)
+    enabled: false,
     collapsed: true,
-    selectedLayer: null,    // 'camera' | 'media' | 'text' | null
+    activeLayer: 'camera',  // 'camera' | 'media' | 'text' (only 1 crisp track shown at a time!)
+    showAiBar: false,
+    selectedLayer: null,
     selectedId: null,
-    blocks: [],             // Camera blocks
-    mediaBlocks: [],        // Image / Video overlay blocks (linked to stops or standalone)
-    textBlocks: []          // Custom Text overlay blocks
+    blocks: [],
+    mediaBlocks: [],
+    textBlocks: []
   };
 
   const $ = (id) => document.getElementById(id);
+
+  function notifyLayout() {
+    if (typeof onLayoutResize === 'function') {
+      requestAnimationFrame(() => setTimeout(onLayoutResize, 30));
+    }
+  }
 
   function sorted(arr) {
     return arr.slice().sort((a, b) => a.start - b.start);
@@ -101,7 +109,6 @@ export function createCameraDirector({ getTotalSec, getCurSec, getRouteMeta, get
 
     const blk = list[activeIdx];
     const targetPose = computeBlockPose(blk, sec, baseZoom, baseBearing);
-
     if (blk.transition === 'cut') return { ...targetPose, activeId: blk.id };
 
     const transDur = Math.min(1.5, Math.max(0.4, blk.duration * 0.38));
@@ -125,7 +132,6 @@ export function createCameraDirector({ getTotalSec, getCurSec, getRouteMeta, get
     };
   }
 
-  // ---- Media & Text Layer Queries (Always active in Preview & Export!) ----
   function getActiveMediaAt(sec) {
     return director.mediaBlocks.filter((m) => m.url && sec >= m.start && sec <= m.start + m.duration);
   }
@@ -138,10 +144,7 @@ export function createCameraDirector({ getTotalSec, getCurSec, getRouteMeta, get
     const url = URL.createObjectURL(file);
     const isVideo = file.type.startsWith('video/');
     let blk = stopId ? director.mediaBlocks.find((m) => m.stopId === stopId) : null;
-
-    if (blk && blk.url) {
-      try { URL.revokeObjectURL(blk.url); } catch {}
-    }
+    if (blk && blk.url) { try { URL.revokeObjectURL(blk.url); } catch {} }
 
     if (!blk) {
       blk = {
@@ -172,9 +175,7 @@ export function createCameraDirector({ getTotalSec, getCurSec, getRouteMeta, get
     if (isVideo) {
       const v = document.createElement('video');
       v.src = url; v.muted = true; v.playsInline = true; v.preload = 'auto';
-      v.addEventListener('loadedmetadata', () => {
-        blk.mediaDurSec = Number.isFinite(v.duration) ? v.duration : 0;
-      });
+      v.addEventListener('loadedmetadata', () => { blk.mediaDurSec = Number.isFinite(v.duration) ? v.duration : 0; });
       blk.videoEl = v;
     } else {
       const im = new Image();
@@ -184,9 +185,11 @@ export function createCameraDirector({ getTotalSec, getCurSec, getRouteMeta, get
     }
 
     director.collapsed = false;
+    director.activeLayer = 'media';
     director.selectedLayer = 'media';
     director.selectedId = blk.id;
     renderUI();
+    notifyLayout();
     onSeek(Math.min(getTotalSec(), blk.start + 0.3));
     onChange();
     return blk;
@@ -216,20 +219,21 @@ export function createCameraDirector({ getTotalSec, getCurSec, getRouteMeta, get
       yPct: 75,
       fontSize: 15,
       color: '#fef08a',
-      bgStyle: 'pill' // 'pill' | 'gold' | 'clean'
+      bgStyle: 'pill'
     };
     director.textBlocks.push(blk);
     director.collapsed = false;
+    director.activeLayer = 'text';
     director.selectedLayer = 'text';
     director.selectedId = blk.id;
     renderUI();
+    notifyLayout();
     onSeek(Math.min(total, blk.start + 0.2));
     onChange();
-    onToast('✓ Text Layer जुड़ गया — Preview में टेक्स्ट को ड्रैग करके सेट करें!');
+    onToast('✓ Text Layer जुड़ गया — Preview में टेक्स्ट को ड्रैग करें!');
     return blk;
   }
 
-  // ---- Camera Presets ----
   function applyPresetCinematicAuto() {
     const total = Math.max(8, getTotalSec());
     const fracs = [
@@ -243,41 +247,13 @@ export function createCameraDirector({ getTotalSec, getCurSec, getRouteMeta, get
     );
     director.enabled = true;
     director.collapsed = false;
-    director.selectedLayer = 'camera';
-    director.selectedId = director.blocks[0]?.id || null;
+    director.activeLayer = 'camera';
+    director.selectedLayer = null;
+    director.selectedId = null;
     renderUI();
+    notifyLayout();
     onSpeedChange();
     onChange();
-  }
-
-  function applyPresetAutoCutaway() {
-    const total = Math.max(7, getTotalSec());
-    const cycle = [
-      { preset: 'low_hero',      zoomOffset:  1.1, pitch: 60, bearingOffset:  0, spd: 1.15 },
-      { preset: 'wide_overview', zoomOffset: -1.5, pitch: 22, bearingOffset:  0, spd: 1.00 },
-      { preset: 'fly_ahead',     zoomOffset:  0.6, pitch: 52, bearingOffset: 58, spd: 0.92 }
-    ];
-    director.blocks = [];
-    let t = 0, i = 0;
-    const seg = 3.5;
-    while (t < total - 0.5) {
-      const dur = Number(Math.min(seg, total - t).toFixed(1));
-      if (dur < 0.8) break;
-      const c = cycle[i % cycle.length];
-      const blk = makeBlock(c.preset, t, dur, 'smooth', c.spd);
-      blk.zoomOffset = c.zoomOffset; blk.pitch = c.pitch; blk.bearingOffset = c.bearingOffset;
-      director.blocks.push(blk);
-      t = Number((t + dur).toFixed(1));
-      i++;
-    }
-    director.enabled = true;
-    director.collapsed = false;
-    director.selectedLayer = 'camera';
-    director.selectedId = director.blocks[0]?.id || null;
-    renderUI();
-    onSpeedChange();
-    onChange();
-    onToast('🎬 3.5s Auto-Director सेट हो गया!');
   }
 
   function applyPresetDynamicReels() {
@@ -294,9 +270,11 @@ export function createCameraDirector({ getTotalSec, getCurSec, getRouteMeta, get
     );
     director.enabled = true;
     director.collapsed = false;
-    director.selectedLayer = 'camera';
-    director.selectedId = director.blocks[0]?.id || null;
+    director.activeLayer = 'camera';
+    director.selectedLayer = null;
+    director.selectedId = null;
     renderUI();
+    notifyLayout();
     onSpeedChange();
     onChange();
   }
@@ -313,11 +291,13 @@ export function createCameraDirector({ getTotalSec, getCurSec, getRouteMeta, get
     const keys = Object.keys(CAMERA_PRESETS);
     const blk = makeBlock(keys[list.length % keys.length], start, dur, 'smooth', 1.0);
     director.blocks.push(blk);
+    director.activeLayer = 'camera';
     director.selectedLayer = 'camera';
     director.selectedId = blk.id;
     director.enabled = true;
     director.collapsed = false;
     renderUI();
+    notifyLayout();
     onSpeedChange();
     onChange();
   }
@@ -334,19 +314,16 @@ export function createCameraDirector({ getTotalSec, getCurSec, getRouteMeta, get
     const total = Math.max(6, getTotalSec());
     const meta = getRouteMeta();
     const btn = $('btn-cam-ai');
-    if (btn) { btn.disabled = true; btn.textContent = '⏳ AI...'; }
+    if (btn) { btn.disabled = true; btn.textContent = '⏳...'; }
 
     const sysPrompt = `You are a cinematic camera & pacing director for MapStudio PRO.
 Total Video Duration: ${total.toFixed(1)} seconds
 Route Distance: ${meta.totalKm.toFixed(1)} km (${meta.mode} mode)
-Major Turns (in % of journey): ${meta.turnPcts.join(', ') || 'Few gentle curves'}
-Stops (in % of journey): ${meta.stopPcts.join(', ') || 'None'}
-
-Allowed preset keys: "wide_overview", "follow_close", "drone_orbit", "low_hero", "top_down", "fly_ahead".
+Major Turns (%): ${meta.turnPcts.join(', ') || 'Few gentle curves'}
+Stops (%): ${meta.stopPcts.join(', ') || 'None'}
+Allowed presets: "wide_overview", "follow_close", "drone_orbit", "low_hero", "top_down", "fly_ahead".
 User Instruction: "${userPrompt}"
-
-Create 4 to 6 clean, non-overlapping sequential blocks covering 0 to ${total.toFixed(1)} seconds.
-Return ONLY a valid JSON array (no markdown):
+Return ONLY a valid JSON array (4 to 6 sequential blocks covering 0 to ${total.toFixed(1)}s):
 [
   { "preset": "wide_overview", "start": 0, "duration": 5.0, "zoomOffset": -1.4, "pitch": 36, "bearingOffset": 0, "speedMul": 1.2, "transition": "smooth" }
 ]`;
@@ -381,17 +358,31 @@ Return ONLY a valid JSON array (no markdown):
       });
       director.enabled = true;
       director.collapsed = false;
-      director.selectedLayer = 'camera';
-      director.selectedId = director.blocks[0]?.id || null;
+      director.showAiBar = false;
+      director.activeLayer = 'camera';
+      director.selectedLayer = null;
+      director.selectedId = null;
       renderUI();
+      notifyLayout();
       onSpeedChange();
       onChange();
-      onToast(`✨ AI Director ने ${director.blocks.length} camera + speed blocks सेट कर दिए!`);
+      onToast(`✨ AI Director ने ${director.blocks.length} camera blocks सेट कर दिए!`);
     } catch (err) {
       onToast(`AI Camera Error: ${err.message}`);
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = '✨ AI Fit'; }
+      if (btn) { btn.disabled = false; btn.textContent = '✨ Fit'; }
     }
+  }
+
+  function loadState(savedCam) {
+    if (!savedCam) return;
+    director.enabled = Boolean(savedCam.enabled);
+    director.blocks = Array.isArray(savedCam.blocks) ? savedCam.blocks.map((b) => ({ ...b })) : [];
+    director.textBlocks = Array.isArray(savedCam.textBlocks) ? savedCam.textBlocks.map((t) => ({ ...t })) : [];
+    director.selectedId = null;
+    director.selectedLayer = null;
+    renderUI();
+    onSpeedChange();
   }
 
   function updatePlayhead(sec) {
@@ -403,7 +394,7 @@ Return ONLY a valid JSON array (no markdown):
     });
   }
 
-  let dragOp = null; // { layer, mode:'move'|'resize-l'|'resize-r', blk, startX, origStart, origDur, trackW }
+  let dragOp = null;
 
   function renderTrackLayer(trackEl, items, layerName, colorFn, labelFn) {
     if (!trackEl) return;
@@ -423,7 +414,7 @@ Return ONLY a valid JSON array (no markdown):
       div.style.left = `${leftPct}%`;
       div.style.width = `${widthPct}%`;
       div.style.setProperty('--blk-color', colorFn(blk));
-      div.title = `${labelFn(blk)} • ${blk.start}s–${(blk.start + blk.duration).toFixed(1)}s (Drag to move, drag edges to resize)`;
+      div.title = `${labelFn(blk)} • ${blk.start}s–${(blk.start + blk.duration).toFixed(1)}s (Drag to move / edges to resize)`;
       div.innerHTML = `
         <span class="cam-handle cam-handle-l"></span>
         <span class="cam-blk-lbl">${labelFn(blk)}</span>
@@ -449,7 +440,7 @@ Return ONLY a valid JSON array (no markdown):
           trackW: Math.max(100, rect.width)
         };
         renderUI();
-        // Auto-jump playhead into media/text block on click so user can immediately drag it on preview!
+        notifyLayout();
         if (layerName !== 'camera') {
           const cur = getCurSec();
           if (cur < blk.start || cur > blk.start + blk.duration) {
@@ -475,8 +466,20 @@ Return ONLY a valid JSON array (no markdown):
     if (arrow) arrow.textContent = director.collapsed ? '▴' : '▾';
     panel.classList.toggle('director-on', director.enabled);
 
-    const camRow = $('cam-layer-row');
-    if (camRow) camRow.classList.toggle('layer-dimmed', !director.enabled);
+    // Sync Layer Switcher Pills & show ONLY active layer track (keeps preview HUGE!)
+    document.querySelectorAll('.tl-layer-tab').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.layer === director.activeLayer);
+    });
+    $('cam-layer-row')?.classList.toggle('hidden', director.activeLayer !== 'camera');
+    $('media-layer-row')?.classList.toggle('hidden', director.activeLayer !== 'media');
+    $('text-layer-row')?.classList.toggle('hidden', director.activeLayer !== 'text');
+    $('cam-layer-row')?.classList.toggle('layer-dimmed', !director.enabled);
+
+    // Context-sensitive compact header buttons
+    $('tl-cam-actions')?.classList.toggle('hidden', director.activeLayer !== 'camera');
+    $('tl-media-actions')?.classList.toggle('hidden', director.activeLayer !== 'media');
+    $('tl-text-actions')?.classList.toggle('hidden', director.activeLayer !== 'text');
+    $('cam-ai-bar-wrap')?.classList.toggle('hidden', !director.showAiBar || director.activeLayer !== 'camera');
 
     const total = Math.max(1, getTotalSec());
     if (ruler) {
@@ -490,7 +493,6 @@ Return ONLY a valid JSON array (no markdown):
       ruler.innerHTML = html;
     }
 
-    // Layer 1: Camera
     renderTrackLayer(
       $('cam-blocks-track'),
       director.blocks,
@@ -502,8 +504,6 @@ Return ONLY a valid JSON array (no markdown):
         return `${p.label}${sp}`;
       }
     );
-
-    // Layer 2: Media (Images / Videos)
     renderTrackLayer(
       $('media-blocks-track'),
       director.mediaBlocks,
@@ -511,8 +511,6 @@ Return ONLY a valid JSON array (no markdown):
       () => '#f97316',
       (b) => `🖼️ ${b.label || 'Image'}`
     );
-
-    // Layer 3: Text
     renderTrackLayer(
       $('text-blocks-track'),
       director.textBlocks,
@@ -521,7 +519,6 @@ Return ONLY a valid JSON array (no markdown):
       (b) => `📝 ${b.text || 'Text'}`
     );
 
-    // Context-Sensitive Slim Inspectors
     const camIns = $('cam-inspector');
     const medIns = $('media-inspector');
     const txtIns = $('text-inspector');
@@ -529,7 +526,7 @@ Return ONLY a valid JSON array (no markdown):
     medIns?.classList.add('hidden');
     txtIns?.classList.add('hidden');
 
-    if (director.selectedLayer === 'camera') {
+    if (director.selectedLayer === 'camera' && director.activeLayer === 'camera') {
       const sel = director.blocks.find((b) => b.id === director.selectedId);
       if (sel && camIns) {
         camIns.classList.remove('hidden');
@@ -546,7 +543,7 @@ Return ONLY a valid JSON array (no markdown):
         $('cam-ins-speed-val').textContent = `${(sel.speedMul || 1.0).toFixed(1)}x`;
         $('cam-ins-trans').value = sel.transition;
       }
-    } else if (director.selectedLayer === 'media') {
+    } else if (director.selectedLayer === 'media' && director.activeLayer === 'media') {
       const sel = director.mediaBlocks.find((b) => b.id === director.selectedId);
       if (sel && medIns) {
         medIns.classList.remove('hidden');
@@ -555,7 +552,7 @@ Return ONLY a valid JSON array (no markdown):
         $('med-ins-size').value = sel.sizePct;
         $('med-ins-size-val').textContent = `${sel.sizePct}%`;
       }
-    } else if (director.selectedLayer === 'text') {
+    } else if (director.selectedLayer === 'text' && director.activeLayer === 'text') {
       const sel = director.textBlocks.find((b) => b.id === director.selectedId);
       if (sel && txtIns) {
         txtIns.classList.remove('hidden');
@@ -581,7 +578,23 @@ Return ONLY a valid JSON array (no markdown):
     $('btn-cam-collapse')?.addEventListener('click', () => {
       director.collapsed = !director.collapsed;
       renderUI();
-      setTimeout(() => window.dispatchEvent(new Event('resize')), 40);
+      notifyLayout();
+    });
+
+    document.querySelectorAll('.tl-layer-tab').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        director.activeLayer = btn.dataset.layer;
+        director.collapsed = false;
+        renderUI();
+        notifyLayout();
+      });
+    });
+
+    $('btn-toggle-cam-ai')?.addEventListener('click', () => {
+      director.showAiBar = !director.showAiBar;
+      director.collapsed = false;
+      renderUI();
+      notifyLayout();
     });
 
     $('opt-cam-director')?.addEventListener('change', (e) => {
@@ -590,30 +603,40 @@ Return ONLY a valid JSON array (no markdown):
         applyPresetCinematicAuto();
         return;
       }
-      if (director.enabled) director.collapsed = false;
+      if (director.enabled) {
+        director.collapsed = false;
+        director.activeLayer = 'camera';
+      }
       renderUI();
+      notifyLayout();
       onSpeedChange();
       onChange();
-      setTimeout(() => window.dispatchEvent(new Event('resize')), 40);
     });
 
     $('btn-cam-add')?.addEventListener('click', addBlock);
     $('btn-cam-auto')?.addEventListener('click', applyPresetCinematicAuto);
     $('btn-cam-reels')?.addEventListener('click', applyPresetDynamicReels);
-    $('btn-cam-cutaway')?.addEventListener('click', applyPresetAutoCutaway);
     $('btn-cam-ai')?.addEventListener('click', generateTimelineWithAI);
 
-    // Quick Add Image / Text Layer buttons right in Timeline header
+    // Close inspector buttons
+    ['btn-cam-ins-close', 'btn-med-ins-close', 'btn-txt-ins-close'].forEach((id) => {
+      $(id)?.addEventListener('click', () => {
+        director.selectedId = null;
+        director.selectedLayer = null;
+        renderUI();
+        notifyLayout();
+      });
+    });
+
     $('tl-add-image-file')?.addEventListener('change', (e) => {
       const f = e.target.files?.[0];
       if (!f) return;
       addOrUpdateStopMedia({ stopId: null, label: f.name.slice(0, 16), startSec: getCurSec(), durationSec: 3.5, file: f });
       e.target.value = '';
-      onToast('✓ Image Layer जुड़ गई — Preview में इमेज को ड्रैग करके पोज़ीशन सेट करें!');
+      onToast('✓ Image जुड़ गई — Preview में ड्रैग करके पोज़ीशन सेट करें!');
     });
     $('btn-tl-add-text')?.addEventListener('click', () => addTextBlock('खास लोकेशन'));
 
-    // Global NLE Drag-to-Move & Edge-Resize across ALL 3 layers
     window.addEventListener('mousemove', (e) => {
       if (!dragOp) return;
       const total = Math.max(1, getTotalSec());
@@ -642,7 +665,6 @@ Return ONLY a valid JSON array (no markdown):
       }
     });
 
-    // Ruler & Track Scrubbing
     const scrubFromEvent = (e, container) => {
       const rect = container.getBoundingClientRect();
       const frac = clamp((e.clientX - rect.left) / Math.max(1, rect.width), 0, 1);
@@ -663,7 +685,6 @@ Return ONLY a valid JSON array (no markdown):
       });
     });
 
-    // Camera Inspector Events
     const getCamSel = () => director.blocks.find((b) => b.id === director.selectedId);
     $('cam-ins-start')?.addEventListener('input', (e) => { const s = getCamSel(); if (!s) return; s.start = Number(Math.max(0, parseFloat(e.target.value) || 0).toFixed(1)); renderUI(); onSpeedChange(); onChange(); });
     $('cam-ins-dur')?.addEventListener('input', (e) => { const s = getCamSel(); if (!s) return; s.duration = Number(Math.max(0.8, parseFloat(e.target.value) || 1).toFixed(1)); renderUI(); onSpeedChange(); onChange(); });
@@ -680,10 +701,9 @@ Return ONLY a valid JSON array (no markdown):
     $('cam-ins-trans')?.addEventListener('change', (e) => { const s = getCamSel(); if (!s) return; s.transition = e.target.value; onChange(); });
     $('btn-cam-del')?.addEventListener('click', () => {
       const idx = director.blocks.findIndex((b) => b.id === director.selectedId);
-      if (idx >= 0) { director.blocks.splice(idx, 1); director.selectedId = null; director.selectedLayer = null; renderUI(); onSpeedChange(); onChange(); }
+      if (idx >= 0) { director.blocks.splice(idx, 1); director.selectedId = null; director.selectedLayer = null; renderUI(); notifyLayout(); onSpeedChange(); onChange(); }
     });
 
-    // Media Inspector Events
     const getMedSel = () => director.mediaBlocks.find((b) => b.id === director.selectedId);
     $('med-ins-start')?.addEventListener('input', (e) => { const s = getMedSel(); if (!s) return; s.start = Number(Math.max(0, parseFloat(e.target.value) || 0).toFixed(1)); renderUI(); onChange(); });
     $('med-ins-dur')?.addEventListener('input', (e) => { const s = getMedSel(); if (!s) return; s.duration = Number(Math.max(0.5, parseFloat(e.target.value) || 1).toFixed(1)); renderUI(); onChange(); });
@@ -695,11 +715,10 @@ Return ONLY a valid JSON array (no markdown):
         if (director.mediaBlocks[idx].url) { try { URL.revokeObjectURL(director.mediaBlocks[idx].url); } catch {} }
         director.mediaBlocks.splice(idx, 1);
         director.selectedId = null; director.selectedLayer = null;
-        renderUI(); onChange();
+        renderUI(); notifyLayout(); onChange();
       }
     });
 
-    // Text Inspector Events
     const getTxtSel = () => director.textBlocks.find((b) => b.id === director.selectedId);
     $('txt-ins-start')?.addEventListener('input', (e) => { const s = getTxtSel(); if (!s) return; s.start = Number(Math.max(0, parseFloat(e.target.value) || 0).toFixed(1)); renderUI(); onChange(); });
     $('txt-ins-dur')?.addEventListener('input', (e) => { const s = getTxtSel(); if (!s) return; s.duration = Number(Math.max(0.5, parseFloat(e.target.value) || 1).toFixed(1)); renderUI(); onChange(); });
@@ -709,7 +728,7 @@ Return ONLY a valid JSON array (no markdown):
     $('txt-ins-style')?.addEventListener('change', (e) => { const s = getTxtSel(); if (!s) return; s.bgStyle = e.target.value; onChange(); });
     $('btn-txt-del')?.addEventListener('click', () => {
       const idx = director.textBlocks.findIndex((b) => b.id === director.selectedId);
-      if (idx >= 0) { director.textBlocks.splice(idx, 1); director.selectedId = null; director.selectedLayer = null; renderUI(); onChange(); }
+      if (idx >= 0) { director.textBlocks.splice(idx, 1); director.selectedId = null; director.selectedLayer = null; renderUI(); notifyLayout(); onChange(); }
     });
 
     renderUI();
@@ -730,6 +749,7 @@ Return ONLY a valid JSON array (no markdown):
     addOrUpdateStopMedia,
     removeStopMedia,
     addTextBlock,
+    loadState,
     updatePlayhead,
     renderUI,
     setVisibleForExport,

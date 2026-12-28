@@ -635,3 +635,29 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
 }
 .tl-layer-row .cam-track { height: 28px; }
 .tl-layer-row.layer-dimmed { opacity: 0.45; }
+
+
+/* Compact Layer Switcher Pills in Studio Timeline */
+.tl-layer-tabs {
+  display: inline-flex;
+  background: #090e1a;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 2px;
+  gap: 2px;
+}
+.tl-layer-tab {
+  background: transparent;
+  color: var(--muted);
+  border: none;
+  padding: 3px 8px;
+  border-radius: 5px;
+  font-size: 10.3px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.tl-layer-tab.active {
+  background: rgba(0, 229, 255, 0.18);
+  color: var(--accent);
+}
+#cam-layer-row.layer-dimmed { opacity: 0.45; }
