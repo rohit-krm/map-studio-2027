@@ -24,8 +24,8 @@ function cubicEaseInOut(t) {
 export function createCameraDirector({ getTotalSec, getCurSec, getRouteMeta, getAiConfig, onSeek, onChange, onSpeedChange, onLayoutResize, onToast }) {
   const director = {
     enabled: false,
-    collapsed: true,
-    activeLayer: 'camera',  // 'camera' | 'media' | 'text' (only 1 crisp track shown at a time!)
+    collapsed: false,
+    activeLayer: 'all',     // 'all' | 'camera' | 'media' | 'text' (Multi-Track Editor default!)
     showAiBar: false,
     selectedLayer: null,
     selectedId: null,
@@ -185,7 +185,7 @@ export function createCameraDirector({ getTotalSec, getCurSec, getRouteMeta, get
     }
 
     director.collapsed = false;
-    director.activeLayer = 'media';
+    if (director.activeLayer !== 'all') director.activeLayer = 'media';
     director.selectedLayer = 'media';
     director.selectedId = blk.id;
     renderUI();
@@ -223,7 +223,7 @@ export function createCameraDirector({ getTotalSec, getCurSec, getRouteMeta, get
     };
     director.textBlocks.push(blk);
     director.collapsed = false;
-    director.activeLayer = 'text';
+    if (director.activeLayer !== 'all') director.activeLayer = 'text';
     director.selectedLayer = 'text';
     director.selectedId = blk.id;
     renderUI();
@@ -247,7 +247,7 @@ export function createCameraDirector({ getTotalSec, getCurSec, getRouteMeta, get
     );
     director.enabled = true;
     director.collapsed = false;
-    director.activeLayer = 'camera';
+    if (director.activeLayer !== 'all') director.activeLayer = 'camera';
     director.selectedLayer = null;
     director.selectedId = null;
     renderUI();
@@ -270,7 +270,7 @@ export function createCameraDirector({ getTotalSec, getCurSec, getRouteMeta, get
     );
     director.enabled = true;
     director.collapsed = false;
-    director.activeLayer = 'camera';
+    if (director.activeLayer !== 'all') director.activeLayer = 'camera';
     director.selectedLayer = null;
     director.selectedId = null;
     renderUI();
@@ -291,7 +291,7 @@ export function createCameraDirector({ getTotalSec, getCurSec, getRouteMeta, get
     const keys = Object.keys(CAMERA_PRESETS);
     const blk = makeBlock(keys[list.length % keys.length], start, dur, 'smooth', 1.0);
     director.blocks.push(blk);
-    director.activeLayer = 'camera';
+    if (director.activeLayer !== 'all') director.activeLayer = 'camera';
     director.selectedLayer = 'camera';
     director.selectedId = blk.id;
     director.enabled = true;
@@ -359,7 +359,7 @@ Return ONLY a valid JSON array (4 to 6 sequential blocks covering 0 to ${total.t
       director.enabled = true;
       director.collapsed = false;
       director.showAiBar = false;
-      director.activeLayer = 'camera';
+      if (director.activeLayer !== 'all') director.activeLayer = 'camera';
       director.selectedLayer = null;
       director.selectedId = null;
       renderUI();
@@ -385,13 +385,22 @@ Return ONLY a valid JSON array (4 to 6 sequential blocks covering 0 to ${total.t
     onSpeedChange();
   }
 
+  function fmtTc(s) {
+    const v = Math.max(0, Number(s) || 0);
+    const m = Math.floor(v / 60);
+    const rem = v - m * 60;
+    return `${String(m).padStart(2, '0')}:${rem < 10 ? '0' : ''}${rem.toFixed(1)}`;
+  }
+
   function updatePlayhead(sec) {
     const total = Math.max(1, getTotalSec());
     const pct = `${clamp((sec / total) * 100, 0, 100)}%`;
-    ['cam-playhead', 'media-playhead', 'text-playhead'].forEach((id) => {
-      const el = $(id);
-      if (el) el.style.left = pct;
+    ['stops-playhead', 'cam-playhead', 'media-playhead', 'text-playhead'].forEach((id) => {
+      const ph = $(id);
+      if (ph) ph.style.left = pct;
     });
+    const tc = $('tl-timecode');
+    if (tc) tc.textContent = `${fmtTc(sec)} / ${fmtTc(total)}`;
   }
 
   let dragOp = null;
@@ -470,18 +479,52 @@ Return ONLY a valid JSON array (4 to 6 sequential blocks covering 0 to ${total.t
     document.querySelectorAll('.tl-layer-tab').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.layer === director.activeLayer);
     });
-    $('cam-layer-row')?.classList.toggle('hidden', director.activeLayer !== 'camera');
-    $('media-layer-row')?.classList.toggle('hidden', director.activeLayer !== 'media');
-    $('text-layer-row')?.classList.toggle('hidden', director.activeLayer !== 'text');
+    const isAll = director.activeLayer === 'all';
+    $('stops-layer-row')?.classList.toggle('hidden', !isAll);
+    $('cam-layer-row')?.classList.toggle('hidden', !isAll && director.activeLayer !== 'camera');
+    $('media-layer-row')?.classList.toggle('hidden', !isAll && director.activeLayer !== 'media');
+    $('text-layer-row')?.classList.toggle('hidden', !isAll && director.activeLayer !== 'text');
     $('cam-layer-row')?.classList.toggle('layer-dimmed', !director.enabled);
 
-    // Context-sensitive compact header buttons
-    $('tl-cam-actions')?.classList.toggle('hidden', director.activeLayer !== 'camera');
-    $('tl-media-actions')?.classList.toggle('hidden', director.activeLayer !== 'media');
-    $('tl-text-actions')?.classList.toggle('hidden', director.activeLayer !== 'text');
-    $('cam-ai-bar-wrap')?.classList.toggle('hidden', !director.showAiBar || director.activeLayer !== 'camera');
+    // In 'all' mode show all quick-add buttons cleanly; in single mode show matching actions
+    $('tl-cam-actions')?.classList.toggle('hidden', !isAll && director.activeLayer !== 'camera');
+    $('tl-media-actions')?.classList.toggle('hidden', !isAll && director.activeLayer !== 'media');
+    $('tl-text-actions')?.classList.toggle('hidden', !isAll && director.activeLayer !== 'text');
+    $('cam-ai-bar-wrap')?.classList.toggle('hidden', !director.showAiBar);
 
     const total = Math.max(1, getTotalSec());
+
+    // Render clickable Route Stop markers on Stops Track
+    const stopsTrack = $('stops-blocks-track');
+    if (stopsTrack) {
+      const stopsList = typeof getStopMarkers === 'function' ? (getStopMarkers() || []) : [];
+      stopsTrack.innerHTML = '';
+      if (!stopsList.length) {
+        const hint = document.createElement('span');
+        hint.className = 'cam-empty-hint';
+        hint.textContent = 'रूट के स्टॉप्स यहाँ टाइमलाइन पर ऑटो-पिन होंगे (क्लिक करके जंप करें)';
+        stopsTrack.appendChild(hint);
+      } else {
+        stopsList.forEach((st) => {
+          const pin = document.createElement('button');
+          pin.type = 'button';
+          pin.className = 'tl-stop-pin';
+          pin.style.left = `${clamp((st.sec / total) * 100, 1, 98)}%`;
+          pin.title = `${st.name} (${st.sec.toFixed(1)}s) — क्लिक करके जंप करें`;
+          pin.textContent = `📍 ${st.name.slice(0, 12)}`;
+          pin.addEventListener('click', (e) => {
+            e.stopPropagation();
+            updatePlayhead(st.sec);
+            onSeek?.(st.sec);
+          });
+          stopsTrack.appendChild(pin);
+        });
+      }
+      const sp = document.createElement('div');
+      sp.id = 'stops-playhead';
+      sp.className = 'cam-playhead';
+      stopsTrack.appendChild(sp);
+    }
     if (ruler) {
       const tickCount = Math.min(10, Math.max(4, Math.floor(total / 5)));
       let html = '';
@@ -526,7 +569,7 @@ Return ONLY a valid JSON array (4 to 6 sequential blocks covering 0 to ${total.t
     medIns?.classList.add('hidden');
     txtIns?.classList.add('hidden');
 
-    if (director.selectedLayer === 'camera' && director.activeLayer === 'camera') {
+    if (director.selectedLayer === 'camera' && (director.activeLayer === 'camera' || director.activeLayer === 'all')) {
       const sel = director.blocks.find((b) => b.id === director.selectedId);
       if (sel && camIns) {
         camIns.classList.remove('hidden');
@@ -543,7 +586,7 @@ Return ONLY a valid JSON array (4 to 6 sequential blocks covering 0 to ${total.t
         $('cam-ins-speed-val').textContent = `${(sel.speedMul || 1.0).toFixed(1)}x`;
         $('cam-ins-trans').value = sel.transition;
       }
-    } else if (director.selectedLayer === 'media' && director.activeLayer === 'media') {
+    } else if (director.selectedLayer === 'media' && (director.activeLayer === 'media' || director.activeLayer === 'all')) {
       const sel = director.mediaBlocks.find((b) => b.id === director.selectedId);
       if (sel && medIns) {
         medIns.classList.remove('hidden');
@@ -552,7 +595,7 @@ Return ONLY a valid JSON array (4 to 6 sequential blocks covering 0 to ${total.t
         $('med-ins-size').value = sel.sizePct;
         $('med-ins-size-val').textContent = `${sel.sizePct}%`;
       }
-    } else if (director.selectedLayer === 'text' && director.activeLayer === 'text') {
+    } else if (director.selectedLayer === 'text' && (director.activeLayer === 'text' || director.activeLayer === 'all')) {
       const sel = director.textBlocks.find((b) => b.id === director.selectedId);
       if (sel && txtIns) {
         txtIns.classList.remove('hidden');
@@ -605,7 +648,7 @@ Return ONLY a valid JSON array (4 to 6 sequential blocks covering 0 to ${total.t
       }
       if (director.enabled) {
         director.collapsed = false;
-        director.activeLayer = 'camera';
+        if (director.activeLayer !== 'all') director.activeLayer = 'camera';
       }
       renderUI();
       notifyLayout();

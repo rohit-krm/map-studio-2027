@@ -661,3 +661,169 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
   color: var(--accent);
 }
 #cam-layer-row.layer-dimmed { opacity: 0.45; }
+
+/* ========================================================================= */
+/* MAPSTUDIO PRO v2 — FOCUSED STUDIO UI & MULTI-TRACK VIDEO EDITOR TIMELINE */
+/* ========================================================================= */
+
+.tab-bar-5 {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+}
+.tab-bar-5 .tab-btn {
+  padding: 7px 4px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.preset-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 8px;
+}
+.preset-pill {
+  background: rgba(30, 41, 59, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 5px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+.preset-pill:hover {
+  border-color: #38bdf8;
+  background: rgba(14, 165, 233, 0.16);
+  color: #ffffff;
+}
+
+/* Live Style Tab inside Left Sidebar */
+.style-sidebar-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.style-pane-tip {
+  background: linear-gradient(90deg, rgba(14, 165, 233, 0.14), rgba(250, 204, 21, 0.10));
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  color: #bae6fd;
+  font-size: 11.5px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  line-height: 1.35;
+}
+.style-cards-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.style-cards-stack .bento-grid,
+.style-cards-stack .grid-2-wide {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 10px !important;
+}
+.style-cards-stack .bento-card {
+  padding: 11px !important;
+  border-radius: 10px !important;
+}
+.style-cards-stack .card-header h3 {
+  font-size: 13px !important;
+}
+.style-cards-stack .card-header small {
+  font-size: 10.5px !important;
+}
+
+/* CapCut / Premiere Pro Multi-Track Timeline */
+.tl-timecode {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  color: #38bdf8;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  padding: 2px 8px;
+  border-radius: 6px;
+  letter-spacing: 0.3px;
+}
+
+.mt-ruler-row,
+.mt-row {
+  display: grid;
+  grid-template-columns: 74px 1fr;
+  align-items: center;
+  gap: 6px;
+}
+.mt-tracks-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 4px;
+}
+.mt-track-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #cbd5e1;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 6px;
+  padding: 4px 6px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mt-ruler-label {
+  color: #94a3b8;
+  border-color: transparent;
+  background: transparent;
+}
+.mt-lbl-stops { border-left: 3px solid #facc15; color: #fde047; }
+.mt-lbl-cam   { border-left: 3px solid #38bdf8; color: #7dd3fc; }
+.mt-lbl-media { border-left: 3px solid #fb923c; color: #fdba74; }
+.mt-lbl-text  { border-left: 3px solid #4ade80; color: #86efac; }
+
+.mt-track-stops {
+  min-height: 26px !important;
+  height: 26px !important;
+  background: rgba(250, 204, 21, 0.05) !important;
+  border-color: rgba(250, 204, 21, 0.22) !important;
+}
+.tl-stop-pin {
+  position: absolute;
+  top: 2px;
+  transform: translateX(-50%);
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(250, 204, 21, 0.65);
+  background: rgba(15, 23, 42, 0.92);
+  color: #fef08a;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  z-index: 3;
+  transition: transform 0.12s ease, background 0.12s ease;
+}
+.tl-stop-pin:hover {
+  transform: translateX(-50%) scale(1.08);
+  background: #ca8a04;
+  color: #0f172a;
+  z-index: 6;
+}
+
+.cam-body .cam-track {
+  min-height: 28px;
+}
+.cam-playhead {
+  background: #ef4444 !important;
+  box-shadow: 0 0 8px rgba(239, 68, 68, 0.75);
+}
+
+@media (max-width: 1120px) {
+  .preset-pills { display: none; }
+}

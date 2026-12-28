@@ -273,7 +273,7 @@ import {
     document.querySelectorAll('.tab-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.tab === tabName);
     });
-    ['route', 'stops', 'places', 'export'].forEach((t) => {
+    ['route', 'stops', 'places', 'style', 'export'].forEach((t) => {
       const el = $(`tab-${t}`);
       if (el) el.classList.toggle('hidden', t !== tabName);
     });
@@ -4575,6 +4575,22 @@ Rules:
   const camDirector = createCameraDirector({
     getTotalSec: () => getTotalTimelineSec(),
     getCurSec: () => elapsedSec,
+    getStopMarkers: () => {
+      if (!state.routeTable || !state.stops?.length) return [];
+      const hookDur = getHookDurationSec();
+      const totalKm = Math.max(0.05, state.routeTable.totalKm);
+      const cum = state.routeTable.speedProfile?.cum;
+      return state.stops.filter((st) => st.name).map((st) => {
+        const targetFrac = Math.max(0, Math.min(1, st.km / totalKm));
+        let uFound = targetFrac;
+        if (cum) {
+          for (let k = 0; k < cum.length; k++) {
+            if (cum[k] >= targetFrac) { uFound = k / (cum.length - 1); break; }
+          }
+        }
+        return { id: st.id, name: st.name, sec: hookDur + uFound * state.durationSec };
+      });
+    },
     getRouteMeta: () => {
       const totalKm = state.routeTable ? state.routeTable.totalKm : 25;
       const turnPcts = (state.routeTable?.turns || []).slice(0, 6).map((t) => `${Math.round((t.km / totalKm) * 100)}%`);
@@ -4932,7 +4948,73 @@ Rules:
     if (savedFlag) applyFlagAssetFile(savedFlag, { skipVaultSave: true });
   })();
 
+  // ---- 1-Click Quick Style Presets (Top Bar) ----
+  const QUICK_PRESETS = {
+    jaunpur_reel: {
+      label: '🇮🇳 Jaunpur Reel',
+      region: 'india_hi', envMode: 'day', zoom: 14.4, tilt: 52,
+      headerGrad: 'royal_gold', borderStyle: 'obsidian_gold', borderWidth: 3
+    },
+    night_drive: {
+      label: '🌙 Night Drive',
+      envMode: 'night', zoom: 14.8, tilt: 56,
+      headerGrad: 'cyan_gold', borderStyle: 'neon_cyan', borderWidth: 3
+    },
+    festive_pro: {
+      label: '🎉 Festive Pro',
+      envMode: 'snow', zoom: 14.2, tilt: 50,
+      headerGrad: 'sunset_fire', borderStyle: 'royal_gold', borderWidth: 4
+    }
+  };
+  document.querySelectorAll('[data-quick-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const p = QUICK_PRESETS[btn.dataset.quickPreset];
+      if (!p) return;
+      if (p.region && $('opt-region')) { $('opt-region').value = p.region; applyRegionPreset(p.region); }
+      if (p.envMode && $('opt-env-mode')) { $('opt-env-mode').value = p.envMode; state.envMode = p.envMode; }
+      if (p.zoom && $('opt-zoom')) { $('opt-zoom').value = p.zoom; state.zoom = p.zoom; if ($('val-zoom')) $('val-zoom').textContent = p.zoom.toFixed(1); }
+      if (p.tilt && $('opt-tilt')) { $('opt-tilt').value = p.tilt; state.tilt = p.tilt; if ($('val-tilt')) $('val-tilt').textContent = `${p.tilt}°`; }
+      if (p.headerGrad && $('opt-header-grad')) { $('opt-header-grad').value = p.headerGrad; state.headerGrad = p.headerGrad; }
+      if (p.borderStyle && $('opt-border-style')) { $('opt-border-style').value = p.borderStyle; state.borderStyle = p.borderStyle; }
+      if (p.borderWidth && $('opt-border-width')) { $('opt-border-width').value = p.borderWidth; state.borderWidth = p.borderWidth; if ($('val-border-w')) $('val-border-w').textContent = `${p.borderWidth}px`; }
+      if (state.routeTable && !playing && state.activeStep === 2) renderAtSec(elapsedSec, true, 0.033);
+      toast(`✨ ${p.label} Preset लागू हो गया!`);
+    });
+  });
+
+  // ---- Video Editor Keyboard Shortcuts (Space: Play/Pause, ←/→: Step, Home: 0s, T: Timeline) ----
+  window.addEventListener('keydown', (e) => {
+    const tag = (e.target?.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
+    if (state.activeStep !== 2 || exporting) return;
+    if (e.code === 'Space') {
+      if ($('btn-play') && !$('btn-play').disabled) {
+        e.preventDefault();
+        $('btn-play').click();
+      }
+    } else if (e.code === 'ArrowRight' || e.code === 'ArrowLeft') {
+      if (!state.routeTable) return;
+      e.preventDefault();
+      const step = e.shiftKey ? 2.0 : 0.5;
+      const delta = e.code === 'ArrowRight' ? step : -step;
+      const total = getTotalTimelineSec();
+      elapsedSec = Math.max(0, Math.min(total, elapsedSec + delta));
+      if (playing) { playing = false; $('btn-play').textContent = '▶ Play'; cancelAnimationFrame(rafId); soundEngine.stopEngine(); }
+      renderAtSec(elapsedSec, true, 0.033);
+    } else if (e.code === 'Home') {
+      if (!state.routeTable) return;
+      e.preventDefault();
+      elapsedSec = 0;
+      renderAtSec(0, true, 0.033);
+    } else if (e.key === 't' || e.key === 'T') {
+      $('btn-cam-collapse')?.click();
+    }
+  });
+
   refreshSavedTripsDropdown();
   syncCompassControl();
   updateExportButtonLabel();
+
+  // Boot directly into Live Studio Editor (Step 2) so Live Map & Multi-Track Timeline are immediately ready!
+  goToStep(2);
 })();
